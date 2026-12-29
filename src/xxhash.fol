@@ -1,0 +1,1146 @@
+// xxHash family (XXH32, XXH64, XXH3-64, XXH3-128) matching Cyan4973/xxHash v0.8.x.
+
+con XXH_P32_1: int = 0x9E3779B1;
+con XXH_P32_2: int = 0x85EBCA77;
+con XXH_P32_3: int = 0xC2B2AE3D;
+con XXH_P32_4: int = 0x27D4EB2F;
+con XXH_P32_5: int = 0x165667B1;
+con XXH3_SECRET_MIN: int = 136;
+
+fun xxh_p64_1(): int = { return bits::u64_pair(0x9E3779B1, 0x85EBCA87); };
+fun xxh_p64_2(): int = { return bits::u64_pair(0xC2B2AE3D, 0x27D4EB4F); };
+fun xxh_p64_3(): int = { return bits::u64_pair(0x165667B1, 0x9E3779F9); };
+fun xxh_p64_4(): int = { return bits::u64_pair(0x85EBCA77, 0xC2B2AE63); };
+fun xxh_p64_5(): int = { return bits::u64_pair(0x27D4EB2F, 0x165667C5); };
+fun xxh_mx1(): int = { return bits::u64_pair(0x16566791, 0x9E3779F9); };
+fun xxh_mx2(): int = { return bits::u64_pair(0x9FB21C65, 0x1E98DF25); };
+
+// XXH32 streaming and one-shot implementation.
+fun xxh32_round(acc: int, input: int): int = {
+    var a: int = bits::add32(acc, bits::mul32(input, XXH_P32_2));
+    return bits::mul32(bits::rotl32(a, 13), XXH_P32_1);
+};
+
+fun xxh32_avalanche(h_in: int): int = {
+    var[mut] h: int = bits::mask32(h_in);
+    h = bits::mul32(.bit_xor(h, .ushr(h, 15)), XXH_P32_2);
+    h = bits::mul32(.bit_xor(h, .ushr(h, 13)), XXH_P32_3);
+    return bits::mask32(.bit_xor(h, .ushr(h, 16)));
+};
+
+fun zero_buf16(): arr[u8, 16] = {
+    return { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+};
+
+fun zero_buf32(): arr[u8, 32] = {
+    return {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+};
+
+typ[exp] Xxh32: rec = {
+    seed: int,
+    v1: int,
+    v2: int,
+    v3: int,
+    v4: int,
+    buf: arr[u8, 16],
+    buf_len: int,
+    total_len: int,
+    large_len: bol,
+};
+
+fun[exp] xxh32_new(seed_in: int): Xxh32 = {
+    var s: int = bits::mask32(seed_in);
+    return {
+        seed = s,
+        v1 = bits::add32(bits::add32(s, XXH_P32_1), XXH_P32_2),
+        v2 = bits::add32(s, XXH_P32_2),
+        v3 = s,
+        v4 = bits::sub32(s, XXH_P32_1),
+        buf = zero_buf16(),
+        buf_len = 0,
+        total_len = 0,
+        large_len = false,
+    };
+};
+
+pro[exp] xxh32_update_slice(h[mut, bor]: Xxh32, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    h.total_len = .wrapping_add(h.total_len, count);
+    if (h.total_len >= 16) { h.large_len = true; };
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 16) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 16) {
+            h.v1 = xxh32_round(h.v1, bits::read_le32_bytes(h.buf[0], h.buf[1], h.buf[2], h.buf[3]));
+            h.v2 = xxh32_round(h.v2, bits::read_le32_bytes(h.buf[4], h.buf[5], h.buf[6], h.buf[7]));
+            h.v3 = xxh32_round(h.v3, bits::read_le32_bytes(h.buf[8], h.buf[9], h.buf[10], h.buf[11]));
+            h.v4 = xxh32_round(h.v4, bits::read_le32_bytes(h.buf[12], h.buf[13], h.buf[14], h.buf[15]));
+            h.buf_len = 0;
+        };
+    };
+    while (off + 16 <= end) {
+        h.v1 = xxh32_round(h.v1, bits::read_le32(data, off));
+        h.v2 = xxh32_round(h.v2, bits::read_le32(data, off + 4));
+        h.v3 = xxh32_round(h.v3, bits::read_le32(data, off + 8));
+        h.v4 = xxh32_round(h.v4, bits::read_le32(data, off + 12));
+        off = off + 16;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] xxh32_update(h[mut, bor]: Xxh32, data[bor]: vec[u8]): non = {
+    xxh32_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] xxh32_update_str(h[mut, bor]: Xxh32, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    xxh32_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] xxh32_finalize(h[bor]: Xxh32): int = {
+    var[mut] acc: int = 0;
+    if (h.large_len) {
+        acc = bits::add32(
+            bits::add32(bits::rotl32(h.v1, 1), bits::rotl32(h.v2, 7)),
+            bits::add32(bits::rotl32(h.v3, 12), bits::rotl32(h.v4, 18)),
+        );
+    } else {
+        acc = bits::add32(h.seed, XXH_P32_5);
+    };
+    acc = bits::add32(acc, bits::mask32(h.total_len));
+    var[mut] i: int = 0;
+    while (i + 4 <= h.buf_len) {
+        var lane: int = bits::read_le32_bytes(h.buf[i], h.buf[i + 1], h.buf[i + 2], h.buf[i + 3]);
+        acc = bits::mul32(bits::rotl32(bits::add32(acc, bits::mul32(lane, XXH_P32_3)), 17), XXH_P32_4);
+        i = i + 4;
+    };
+    while (i < h.buf_len) {
+        var b: int = bits::from_u8(h.buf[i]);
+        acc = bits::mul32(bits::rotl32(bits::add32(acc, bits::mul32(b, XXH_P32_5)), 11), XXH_P32_1);
+        i = i + 1;
+    };
+    return xxh32_avalanche(acc);
+};
+
+pro[exp] xxh32_reset(h[mut, bor]: Xxh32): non = {
+    var s: int = h.seed;
+    h.v1 = bits::add32(bits::add32(s, XXH_P32_1), XXH_P32_2);
+    h.v2 = bits::add32(s, XXH_P32_2);
+    h.v3 = s;
+    h.v4 = bits::sub32(s, XXH_P32_1);
+    h.buf = zero_buf16();
+    h.buf_len = 0;
+    h.total_len = 0;
+    h.large_len = false;
+    return;
+};
+
+fun[exp] xxh32_clone(h[bor]: Xxh32): Xxh32 = {
+    return {
+        seed = h.seed,
+        v1 = h.v1,
+        v2 = h.v2,
+        v3 = h.v3,
+        v4 = h.v4,
+        buf = h.buf,
+        buf_len = h.buf_len,
+        total_len = h.total_len,
+        large_len = h.large_len,
+    };
+};
+
+fun[exp] xxh32(data[bor]: vec[u8], seed_in: int): int = {
+    var s: int = bits::mask32(seed_in);
+    var n: int = .len(data);
+    var[mut] acc: int = 0;
+    var[mut] off: int = 0;
+    if (n >= 16) {
+        var[mut] v1: int = bits::add32(bits::add32(s, XXH_P32_1), XXH_P32_2);
+        var[mut] v2: int = bits::add32(s, XXH_P32_2);
+        var[mut] v3: int = s;
+        var[mut] v4: int = bits::sub32(s, XXH_P32_1);
+        while (off + 16 <= n) {
+            v1 = xxh32_round(v1, bits::read_le32(data, off));
+            v2 = xxh32_round(v2, bits::read_le32(data, off + 4));
+            v3 = xxh32_round(v3, bits::read_le32(data, off + 8));
+            v4 = xxh32_round(v4, bits::read_le32(data, off + 12));
+            off = off + 16;
+        };
+        acc = bits::add32(
+            bits::add32(bits::rotl32(v1, 1), bits::rotl32(v2, 7)),
+            bits::add32(bits::rotl32(v3, 12), bits::rotl32(v4, 18)),
+        );
+    } else {
+        acc = bits::add32(s, XXH_P32_5);
+    };
+    acc = bits::add32(acc, bits::mask32(n));
+    while (off + 4 <= n) {
+        var lane: int = bits::read_le32(data, off);
+        acc = bits::mul32(bits::rotl32(bits::add32(acc, bits::mul32(lane, XXH_P32_3)), 17), XXH_P32_4);
+        off = off + 4;
+    };
+    while (off < n) {
+        var b: int = bits::from_u8(data[off]);
+        acc = bits::mul32(bits::rotl32(bits::add32(acc, bits::mul32(b, XXH_P32_5)), 11), XXH_P32_1);
+        off = off + 1;
+    };
+    return xxh32_avalanche(acc);
+};
+
+// XXH64 streaming and one-shot implementation.
+fun xxh64_round(acc: int, input: int): int = {
+    var a: int = .wrapping_add(acc, .wrapping_mul(input, xxh_p64_2()));
+    return .wrapping_mul(bits::rotl64(a, 31), xxh_p64_1());
+};
+
+fun xxh64_merge_round(acc: int, val: int): int = {
+    var v: int = xxh64_round(0, val);
+    return .wrapping_add(.wrapping_mul(.bit_xor(acc, v), xxh_p64_1()), xxh_p64_4());
+};
+
+fun xxh64_avalanche(h_in: int): int = {
+    var[mut] h: int = .bit_xor(h_in, .ushr(h_in, 33));
+    h = .wrapping_mul(h, xxh_p64_2());
+    h = .bit_xor(h, .ushr(h, 29));
+    h = .wrapping_mul(h, xxh_p64_3());
+    return .bit_xor(h, .ushr(h, 32));
+};
+
+typ[exp] Xxh64: rec = {
+    seed: int,
+    v1: int,
+    v2: int,
+    v3: int,
+    v4: int,
+    buf: arr[u8, 32],
+    buf_len: int,
+    total_len: int,
+    large_len: bol,
+};
+
+fun[exp] xxh64_new(seed: int): Xxh64 = {
+    var p1: int = xxh_p64_1();
+    var p2: int = xxh_p64_2();
+    return {
+        seed = seed,
+        v1 = .wrapping_add(.wrapping_add(seed, p1), p2),
+        v2 = .wrapping_add(seed, p2),
+        v3 = seed,
+        v4 = .wrapping_sub(seed, p1),
+        buf = zero_buf32(),
+        buf_len = 0,
+        total_len = 0,
+        large_len = false,
+    };
+};
+
+pro[exp] xxh64_update_slice(h[mut, bor]: Xxh64, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    h.total_len = .wrapping_add(h.total_len, count);
+    if (h.total_len >= 32) { h.large_len = true; };
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 32) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 32) {
+            h.v1 = xxh64_round(h.v1, bits::read_le64_bytes(h.buf[0], h.buf[1], h.buf[2], h.buf[3], h.buf[4], h.buf[5], h.buf[6], h.buf[7]));
+            h.v2 = xxh64_round(h.v2, bits::read_le64_bytes(h.buf[8], h.buf[9], h.buf[10], h.buf[11], h.buf[12], h.buf[13], h.buf[14], h.buf[15]));
+            h.v3 = xxh64_round(h.v3, bits::read_le64_bytes(h.buf[16], h.buf[17], h.buf[18], h.buf[19], h.buf[20], h.buf[21], h.buf[22], h.buf[23]));
+            h.v4 = xxh64_round(h.v4, bits::read_le64_bytes(h.buf[24], h.buf[25], h.buf[26], h.buf[27], h.buf[28], h.buf[29], h.buf[30], h.buf[31]));
+            h.buf_len = 0;
+        };
+    };
+    while (off + 32 <= end) {
+        h.v1 = xxh64_round(h.v1, bits::read_le64(data, off));
+        h.v2 = xxh64_round(h.v2, bits::read_le64(data, off + 8));
+        h.v3 = xxh64_round(h.v3, bits::read_le64(data, off + 16));
+        h.v4 = xxh64_round(h.v4, bits::read_le64(data, off + 24));
+        off = off + 32;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] xxh64_update(h[mut, bor]: Xxh64, data[bor]: vec[u8]): non = {
+    xxh64_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] xxh64_update_str(h[mut, bor]: Xxh64, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    xxh64_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] xxh64_finalize(h[bor]: Xxh64): int = {
+    var p1: int = xxh_p64_1();
+    var p2: int = xxh_p64_2();
+    var p3: int = xxh_p64_3();
+    var p4: int = xxh_p64_4();
+    var p5: int = xxh_p64_5();
+    var[mut] acc: int = 0;
+    if (h.large_len) {
+        acc = .wrapping_add(
+            .wrapping_add(bits::rotl64(h.v1, 1), bits::rotl64(h.v2, 7)),
+            .wrapping_add(bits::rotl64(h.v3, 12), bits::rotl64(h.v4, 18)),
+        );
+        acc = xxh64_merge_round(acc, h.v1);
+        acc = xxh64_merge_round(acc, h.v2);
+        acc = xxh64_merge_round(acc, h.v3);
+        acc = xxh64_merge_round(acc, h.v4);
+    } else {
+        acc = .wrapping_add(h.seed, p5);
+    };
+    acc = .wrapping_add(acc, h.total_len);
+    var[mut] i: int = 0;
+    while (i + 8 <= h.buf_len) {
+        var k1: int = xxh64_round(0, bits::read_le64_bytes(
+                h.buf[i], h.buf[i + 1], h.buf[i + 2], h.buf[i + 3],
+                h.buf[i + 4], h.buf[i + 5], h.buf[i + 6], h.buf[i + 7],
+        ));
+        acc = .wrapping_add(.wrapping_mul(bits::rotl64(.bit_xor(acc, k1), 27), p1), p4);
+        i = i + 8;
+    };
+    while (i + 4 <= h.buf_len) {
+        var lane: int = bits::read_le32_bytes(h.buf[i], h.buf[i + 1], h.buf[i + 2], h.buf[i + 3]);
+        acc = .wrapping_add(.wrapping_mul(bits::rotl64(.bit_xor(acc, .wrapping_mul(lane, p1)), 23), p2), p3);
+        i = i + 4;
+    };
+    while (i < h.buf_len) {
+        var b: int = bits::from_u8(h.buf[i]);
+        acc = .wrapping_mul(bits::rotl64(.bit_xor(acc, .wrapping_mul(b, p5)), 11), p1);
+        i = i + 1;
+    };
+    return xxh64_avalanche(acc);
+};
+
+pro[exp] xxh64_reset(h[mut, bor]: Xxh64): non = {
+    var p1: int = xxh_p64_1();
+    var p2: int = xxh_p64_2();
+    h.v1 = .wrapping_add(.wrapping_add(h.seed, p1), p2);
+    h.v2 = .wrapping_add(h.seed, p2);
+    h.v3 = h.seed;
+    h.v4 = .wrapping_sub(h.seed, p1);
+    h.buf = zero_buf32();
+    h.buf_len = 0;
+    h.total_len = 0;
+    h.large_len = false;
+    return;
+};
+
+fun[exp] xxh64_clone(h[bor]: Xxh64): Xxh64 = {
+    return {
+        seed = h.seed,
+        v1 = h.v1,
+        v2 = h.v2,
+        v3 = h.v3,
+        v4 = h.v4,
+        buf = h.buf,
+        buf_len = h.buf_len,
+        total_len = h.total_len,
+        large_len = h.large_len,
+    };
+};
+
+fun[exp] xxh64(data[bor]: vec[u8], seed: int): int = {
+    var p1: int = xxh_p64_1();
+    var p2: int = xxh_p64_2();
+    var p3: int = xxh_p64_3();
+    var p4: int = xxh_p64_4();
+    var p5: int = xxh_p64_5();
+    var n: int = .len(data);
+    var[mut] acc: int = 0;
+    var[mut] off: int = 0;
+    if (n >= 32) {
+        var[mut] v1: int = .wrapping_add(.wrapping_add(seed, p1), p2);
+        var[mut] v2: int = .wrapping_add(seed, p2);
+        var[mut] v3: int = seed;
+        var[mut] v4: int = .wrapping_sub(seed, p1);
+        while (off + 32 <= n) {
+            v1 = xxh64_round(v1, bits::read_le64(data, off));
+            v2 = xxh64_round(v2, bits::read_le64(data, off + 8));
+            v3 = xxh64_round(v3, bits::read_le64(data, off + 16));
+            v4 = xxh64_round(v4, bits::read_le64(data, off + 24));
+            off = off + 32;
+        };
+        acc = .wrapping_add(
+            .wrapping_add(bits::rotl64(v1, 1), bits::rotl64(v2, 7)),
+            .wrapping_add(bits::rotl64(v3, 12), bits::rotl64(v4, 18)),
+        );
+        acc = xxh64_merge_round(acc, v1);
+        acc = xxh64_merge_round(acc, v2);
+        acc = xxh64_merge_round(acc, v3);
+        acc = xxh64_merge_round(acc, v4);
+    } else {
+        acc = .wrapping_add(seed, p5);
+    };
+    acc = .wrapping_add(acc, n);
+    while (off + 8 <= n) {
+        var k1: int = xxh64_round(0, bits::read_le64(data, off));
+        acc = .wrapping_add(.wrapping_mul(bits::rotl64(.bit_xor(acc, k1), 27), p1), p4);
+        off = off + 8;
+    };
+    while (off + 4 <= n) {
+        var lane: int = bits::read_le32(data, off);
+        acc = .wrapping_add(.wrapping_mul(bits::rotl64(.bit_xor(acc, .wrapping_mul(lane, p1)), 23), p2), p3);
+        off = off + 4;
+    };
+    while (off < n) {
+        var b: int = bits::from_u8(data[off]);
+        acc = .wrapping_mul(bits::rotl64(.bit_xor(acc, .wrapping_mul(b, p5)), 11), p1);
+        off = off + 1;
+    };
+    return xxh64_avalanche(acc);
+};
+
+// XXH3 shared primitives, secret derivation, and scalar stripe accumulation.
+fun xxh3_default_secret_vec(): vec[u8] = {
+    var s: arr[u8, 192] = tables::xxh3_default_secret();
+    var[mut] out: vec[u8] = {};
+    out.reserve(192);
+    var[mut] i: int = 0;
+    while (i < 192) {
+        out.push(s[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun xxh3_derive_secret(seed: int): vec[u8] = {
+    var def: vec[u8] = xxh3_default_secret_vec();
+    if (seed == 0) { return def; };
+    var[mut] out: vec[u8] = {};
+    out.reserve(192);
+    var[mut] i: int = 0;
+    while (i < 12) {
+        var lo: int = .wrapping_add(bits::read_le64([bor]def, i * 16), seed);
+        var hi: int = .wrapping_sub(bits::read_le64([bor]def, (i * 16) + 8), seed);
+        var[mut] b: int = 0;
+        while (b < 8) {
+            out.push(bits::to_u8(.ushr(lo, b * 8)));
+            b = b + 1;
+        };
+        b = 0;
+        while (b < 8) {
+            out.push(bits::to_u8(.ushr(hi, b * 8)));
+            b = b + 1;
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+fun xxh3_mul128_fold64(lhs: int, rhs: int): int = {
+    var p: bits::U128 = bits::umul128(lhs, rhs);
+    return .bit_xor(p.lo, p.hi);
+};
+
+fun xxh3_avalanche(h_in: int): int = {
+    var[mut] h: int = .bit_xor(h_in, .ushr(h_in, 37));
+    h = .wrapping_mul(h, xxh_mx1());
+    return .bit_xor(h, .ushr(h, 32));
+};
+
+fun xxh3_rrmxmx(h_in: int, len: int): int = {
+    var mx2: int = xxh_mx2();
+    var[mut] h: int = .bit_xor(h_in, .bit_xor(bits::rotl64(h_in, 49), bits::rotl64(h_in, 24)));
+    h = .wrapping_mul(h, mx2);
+    h = .bit_xor(h, .wrapping_add(.ushr(h, 35), len));
+    h = .wrapping_mul(h, mx2);
+    return .bit_xor(h, .ushr(h, 28));
+};
+
+fun xxh3_mix16b(data[bor]: vec[u8], d_off: int, sec[bor]: vec[u8], s_off: int, seed: int): int = {
+    var in_lo: int = bits::read_le64(data, d_off);
+    var in_hi: int = bits::read_le64(data, d_off + 8);
+    var sec_lo: int = .wrapping_add(bits::read_le64(sec, s_off), seed);
+    var sec_hi: int = .wrapping_sub(bits::read_le64(sec, s_off + 8), seed);
+    return xxh3_mul128_fold64(.bit_xor(in_lo, sec_lo), .bit_xor(in_hi, sec_hi));
+};
+
+fun xxh3_init_acc(): arr[int, 8] = {
+    return {
+        XXH_P32_3, xxh_p64_1(), xxh_p64_2(), xxh_p64_3(),
+        xxh_p64_4(), XXH_P32_2, xxh_p64_5(), XXH_P32_1,
+    };
+};
+
+fun xxh3_accumulate_512(acc_in: arr[int, 8], data[bor]: vec[u8], d_off: int, sec[bor]: vec[u8], s_off: int): arr[int, 8] = {
+    var[mut] acc: arr[int, 8] = acc_in;
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var data_val: int = bits::read_le64(data, d_off + (i * 8));
+        var data_key: int = .bit_xor(data_val, bits::read_le64(sec, s_off + (i * 8)));
+        var swap_i: int = .bit_xor(i, 1);
+        acc[swap_i] = .wrapping_add(acc[swap_i], data_val);
+        var prod: int = .wrapping_mul(bits::mask32(data_key), .ushr(data_key, 32));
+        acc[i] = .wrapping_add(acc[i], prod);
+        i = i + 1;
+    };
+    return acc;
+};
+
+fun xxh3_accumulate_stripes(
+    acc_in: arr[int, 8],
+    data[bor]: vec[u8],
+    d_off: int,
+    sec[bor]: vec[u8],
+    s_off: int,
+    nb_stripes: int,
+): arr[int, 8] = {
+    var[mut] acc: arr[int, 8] = acc_in;
+    var[mut] n: int = 0;
+    while (n < nb_stripes) {
+        acc = xxh3_accumulate_512(acc, data, d_off + (n * 64), sec, s_off + (n * 8));
+        n = n + 1;
+    };
+    return acc;
+};
+
+fun xxh3_scramble_acc(acc_in: arr[int, 8], sec[bor]: vec[u8], s_off: int): arr[int, 8] = {
+    var[mut] acc: arr[int, 8] = acc_in;
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var key64: int = bits::read_le64(sec, s_off + (i * 8));
+        var a: int = .bit_xor(acc[i], .ushr(acc[i], 47));
+        acc[i] = .wrapping_mul(.bit_xor(a, key64), XXH_P32_1);
+        i = i + 1;
+    };
+    return acc;
+};
+
+fun xxh3_merge_accs(acc[bor]: arr[int, 8], sec[bor]: vec[u8], s_off: int, start: int): int = {
+    var[mut] res: int = start;
+    var[mut] i: int = 0;
+    while (i < 4) {
+        var a0: int = .bit_xor(acc[2 * i], bits::read_le64(sec, s_off + (16 * i)));
+        var a1: int = .bit_xor(acc[(2 * i) + 1], bits::read_le64(sec, s_off + (16 * i) + 8));
+        res = .wrapping_add(res, xxh3_mul128_fold64(a0, a1));
+        i = i + 1;
+    };
+    return xxh3_avalanche(res);
+};
+
+fun xxh3_hash_long_acc(data[bor]: vec[u8], sec[bor]: vec[u8]): arr[int, 8] = {
+    var n: int = .len(data);
+    var sec_len: int = .len(sec);
+    var nb_stripes_per_block: int = (sec_len - 64) / 8;
+    var block_len: int = 64 * nb_stripes_per_block;
+    var nb_blocks: int = (n - 1) / block_len;
+    var[mut] acc: arr[int, 8] = xxh3_init_acc();
+    var[mut] b: int = 0;
+    while (b < nb_blocks) {
+        acc = xxh3_accumulate_stripes(acc, data, b * block_len, sec, 0, nb_stripes_per_block);
+        acc = xxh3_scramble_acc(acc, sec, sec_len - 64);
+        b = b + 1;
+    };
+    var nb_stripes: int = ((n - 1) - (block_len * nb_blocks)) / 64;
+    acc = xxh3_accumulate_stripes(acc, data, nb_blocks * block_len, sec, 0, nb_stripes);
+    acc = xxh3_accumulate_512(acc, data, n - 64, sec, sec_len - 71);
+    return acc;
+};
+
+// XXH3-64 length buckets (0..240 and >240).
+fun xxh3_64_len_0to16(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: int): int = {
+    if (len > 8) {
+        var bf1: int = .wrapping_add(.bit_xor(bits::read_le64(sec, 24), bits::read_le64(sec, 32)), seed);
+        var bf2: int = .wrapping_sub(.bit_xor(bits::read_le64(sec, 40), bits::read_le64(sec, 48)), seed);
+        var in_lo: int = .bit_xor(bits::read_le64(data, 0), bf1);
+        var in_hi: int = .bit_xor(bits::read_le64(data, len - 8), bf2);
+        var acc: int = .wrapping_add(
+            .wrapping_add(len, bits::bswap64(in_lo)),
+            .wrapping_add(in_hi, xxh3_mul128_fold64(in_lo, in_hi)),
+        );
+        return xxh3_avalanche(acc);
+    };
+    if (len >= 4) {
+        var s: int = .bit_xor(seed, .shl(bits::bswap32(bits::mask32(seed)), 32));
+        var in1: int = bits::read_le32(data, 0);
+        var in2: int = bits::read_le32(data, len - 4);
+        var bf: int = .wrapping_sub(.bit_xor(bits::read_le64(sec, 8), bits::read_le64(sec, 16)), s);
+        var in64: int = .wrapping_add(in2, .shl(in1, 32));
+        return xxh3_rrmxmx(.bit_xor(in64, bf), len);
+    };
+    if (len > 0) {
+        var c1: int = bits::from_u8(data[0]);
+        var c2: int = bits::from_u8(data[.ushr(len, 1)]);
+        var c3: int = bits::from_u8(data[len - 1]);
+        var combined: int = .bit_or(
+            .bit_or(.shl(c1, 16), .shl(c2, 24)),
+            .bit_or(c3, .shl(len, 8)),
+        );
+        var bf: int = .wrapping_add(.bit_xor(bits::read_le32(sec, 0), bits::read_le32(sec, 4)), seed);
+        return xxh64_avalanche(.bit_xor(combined, bf));
+    };
+    return xxh64_avalanche(.bit_xor(seed, .bit_xor(bits::read_le64(sec, 56), bits::read_le64(sec, 64))));
+};
+
+fun xxh3_64_len_17to128(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: int): int = {
+    var[mut] acc: int = .wrapping_mul(len, xxh_p64_1());
+    if (len > 32) {
+        if (len > 64) {
+            if (len > 96) {
+                acc = .wrapping_add(acc, xxh3_mix16b(data, 48, sec, 96, seed));
+                acc = .wrapping_add(acc, xxh3_mix16b(data, len - 64, sec, 112, seed));
+            };
+            acc = .wrapping_add(acc, xxh3_mix16b(data, 32, sec, 64, seed));
+            acc = .wrapping_add(acc, xxh3_mix16b(data, len - 48, sec, 80, seed));
+        };
+        acc = .wrapping_add(acc, xxh3_mix16b(data, 16, sec, 32, seed));
+        acc = .wrapping_add(acc, xxh3_mix16b(data, len - 32, sec, 48, seed));
+    };
+    acc = .wrapping_add(acc, xxh3_mix16b(data, 0, sec, 0, seed));
+    acc = .wrapping_add(acc, xxh3_mix16b(data, len - 16, sec, 16, seed));
+    return xxh3_avalanche(acc);
+};
+
+fun xxh3_64_len_129to240(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: int): int = {
+    var[mut] acc: int = .wrapping_mul(len, xxh_p64_1());
+    var nb_rounds: int = len / 16;
+    var[mut] i: int = 0;
+    while (i < 8) {
+        acc = .wrapping_add(acc, xxh3_mix16b(data, 16 * i, sec, 16 * i, seed));
+        i = i + 1;
+    };
+    var[mut] acc_end: int = xxh3_mix16b(data, len - 16, sec, 119, seed);
+    acc = xxh3_avalanche(acc);
+    i = 8;
+    while (i < nb_rounds) {
+        acc_end = .wrapping_add(acc_end, xxh3_mix16b(data, 16 * i, sec, (16 * (i - 8)) + 3, seed));
+        i = i + 1;
+    };
+    return xxh3_avalanche(.wrapping_add(acc, acc_end));
+};
+
+fun xxh3_64_short_or_mid(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: int): int = {
+    if (len <= 16) { return xxh3_64_len_0to16(data, len, sec, seed); };
+    if (len <= 128) { return xxh3_64_len_17to128(data, len, sec, seed); };
+    return xxh3_64_len_129to240(data, len, sec, seed);
+};
+
+fun[exp] xxh3_64(data[bor]: vec[u8]): int = {
+    var n: int = .len(data);
+    var sec: vec[u8] = xxh3_default_secret_vec();
+    if (n <= 240) { return xxh3_64_short_or_mid(data, n, [bor]sec, 0); };
+    var acc: arr[int, 8] = xxh3_hash_long_acc(data, [bor]sec);
+    return xxh3_merge_accs([bor]acc, [bor]sec, 11, .wrapping_mul(n, xxh_p64_1()));
+};
+
+fun[exp] xxh3_64_seeded(data[bor]: vec[u8], seed: int): int = {
+    var n: int = .len(data);
+    if (n <= 240) {
+        var def: vec[u8] = xxh3_default_secret_vec();
+        return xxh3_64_short_or_mid(data, n, [bor]def, seed);
+    };
+    var sec: vec[u8] = xxh3_derive_secret(seed);
+    var acc: arr[int, 8] = xxh3_hash_long_acc(data, [bor]sec);
+    return xxh3_merge_accs([bor]acc, [bor]sec, 11, .wrapping_mul(n, xxh_p64_1()));
+};
+
+fun[exp] xxh3_64_with_secret(data[bor]: vec[u8], secret[bor]: vec[u8]): int / HashError = {
+    var slen: int = .len(secret);
+    if (slen < XXH3_SECRET_MIN) { report HashError::InvalidKeyLength(slen); };
+    var n: int = .len(data);
+    if (n <= 240) { return xxh3_64_short_or_mid(data, n, secret, 0); };
+    var acc: arr[int, 8] = xxh3_hash_long_acc(data, secret);
+    return xxh3_merge_accs([bor]acc, secret, 11, .wrapping_mul(n, xxh_p64_1()));
+};
+
+// XXH3-128 length buckets (0..240 and >240).
+fun xxh3_128_mix32b(
+    acc_in: Hash128,
+    data[bor]: vec[u8],
+    d1: int,
+    d2: int,
+    sec[bor]: vec[u8],
+    s_off: int,
+    seed: int,
+): Hash128 = {
+    var[mut] lo: int = .wrapping_add(acc_in.lo, xxh3_mix16b(data, d1, sec, s_off, seed));
+    lo = .bit_xor(lo, .wrapping_add(bits::read_le64(data, d2), bits::read_le64(data, d2 + 8)));
+    var[mut] hi: int = .wrapping_add(acc_in.hi, xxh3_mix16b(data, d2, sec, s_off + 16, seed));
+    hi = .bit_xor(hi, .wrapping_add(bits::read_le64(data, d1), bits::read_le64(data, d1 + 8)));
+    return { lo = lo, hi = hi };
+};
+
+fun xxh3_128_len_0to16(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: int): Hash128 = {
+    if (len > 8) {
+        var bfl: int = .wrapping_sub(.bit_xor(bits::read_le64(sec, 32), bits::read_le64(sec, 40)), seed);
+        var bfh: int = .wrapping_add(.bit_xor(bits::read_le64(sec, 48), bits::read_le64(sec, 56)), seed);
+        var in_lo: int = bits::read_le64(data, 0);
+        var in_hi_raw: int = bits::read_le64(data, len - 8);
+        var m: bits::U128 = bits::umul128(.bit_xor(.bit_xor(in_lo, in_hi_raw), bfl), xxh_p64_1());
+        var[mut] mlo: int = .wrapping_add(m.lo, .shl(len - 1, 54));
+        var in_hi: int = .bit_xor(in_hi_raw, bfh);
+        var mhi: int = .wrapping_add(
+            m.hi,
+            .wrapping_add(in_hi, .wrapping_mul(bits::mask32(in_hi), XXH_P32_2 - 1)),
+        );
+        mlo = .bit_xor(mlo, bits::bswap64(mhi));
+        var h: bits::U128 = bits::umul128(mlo, xxh_p64_2());
+        var hhi: int = .wrapping_add(h.hi, .wrapping_mul(mhi, xxh_p64_2()));
+        return { lo = xxh3_avalanche(h.lo), hi = xxh3_avalanche(hhi) };
+    };
+    if (len >= 4) {
+        var s: int = .bit_xor(seed, .shl(bits::bswap32(bits::mask32(seed)), 32));
+        var in_lo: int = bits::read_le32(data, 0);
+        var in_hi: int = bits::read_le32(data, len - 4);
+        var in64: int = .wrapping_add(in_lo, .shl(in_hi, 32));
+        var bf: int = .wrapping_add(.bit_xor(bits::read_le64(sec, 16), bits::read_le64(sec, 24)), s);
+        var m: bits::U128 = bits::umul128(.bit_xor(in64, bf), .wrapping_add(xxh_p64_1(), .shl(len, 2)));
+        var mhi: int = .wrapping_add(m.hi, .shl(m.lo, 1));
+        var[mut] mlo: int = .bit_xor(m.lo, .ushr(mhi, 3));
+        mlo = .bit_xor(mlo, .ushr(mlo, 35));
+        mlo = .wrapping_mul(mlo, xxh_mx2());
+        mlo = .bit_xor(mlo, .ushr(mlo, 28));
+        return { lo = mlo, hi = xxh3_avalanche(mhi) };
+    };
+    if (len > 0) {
+        var c1: int = bits::from_u8(data[0]);
+        var c2: int = bits::from_u8(data[.ushr(len, 1)]);
+        var c3: int = bits::from_u8(data[len - 1]);
+        var combl: int = .bit_or(
+            .bit_or(.shl(c1, 16), .shl(c2, 24)),
+            .bit_or(c3, .shl(len, 8)),
+        );
+        var combh: int = bits::rotl32(bits::bswap32(combl), 13);
+        var bfl: int = .wrapping_add(.bit_xor(bits::read_le32(sec, 0), bits::read_le32(sec, 4)), seed);
+        var bfh: int = .wrapping_sub(.bit_xor(bits::read_le32(sec, 8), bits::read_le32(sec, 12)), seed);
+        return {
+            lo = xxh64_avalanche(.bit_xor(combl, bfl)),
+            hi = xxh64_avalanche(.bit_xor(combh, bfh)),
+        };
+    };
+    var bfl: int = .bit_xor(bits::read_le64(sec, 64), bits::read_le64(sec, 72));
+    var bfh: int = .bit_xor(bits::read_le64(sec, 80), bits::read_le64(sec, 88));
+    return {
+        lo = xxh64_avalanche(.bit_xor(seed, bfl)),
+        hi = xxh64_avalanche(.bit_xor(seed, bfh)),
+    };
+};
+
+fun xxh3_128_finish_mid(acc: Hash128, len: int, seed: int): Hash128 = {
+    var lo: int = xxh3_avalanche(.wrapping_add(acc.lo, acc.hi));
+    var hi_raw: int = .wrapping_add(
+        .wrapping_add(.wrapping_mul(acc.lo, xxh_p64_1()), .wrapping_mul(acc.hi, xxh_p64_4())),
+        .wrapping_mul(.wrapping_sub(len, seed), xxh_p64_2()),
+    );
+    var hi: int = .wrapping_sub(0, xxh3_avalanche(hi_raw));
+    return { lo = lo, hi = hi };
+};
+
+fun xxh3_128_len_17to128(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: int): Hash128 = {
+    var[mut] acc: Hash128 = { lo = .wrapping_mul(len, xxh_p64_1()), hi = 0 };
+    if (len > 32) {
+        if (len > 64) {
+            if (len > 96) {
+                acc = xxh3_128_mix32b(acc, data, 48, len - 64, sec, 96, seed);
+            };
+            acc = xxh3_128_mix32b(acc, data, 32, len - 48, sec, 64, seed);
+        };
+        acc = xxh3_128_mix32b(acc, data, 16, len - 32, sec, 32, seed);
+    };
+    acc = xxh3_128_mix32b(acc, data, 0, len - 16, sec, 0, seed);
+    return xxh3_128_finish_mid(acc, len, seed);
+};
+
+fun xxh3_128_len_129to240(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: int): Hash128 = {
+    var[mut] acc: Hash128 = { lo = .wrapping_mul(len, xxh_p64_1()), hi = 0 };
+    var[mut] i: int = 32;
+    while (i < 160) {
+        acc = xxh3_128_mix32b(acc, data, i - 32, i - 16, sec, i - 32, seed);
+        i = i + 32;
+    };
+    acc = { lo = xxh3_avalanche(acc.lo), hi = xxh3_avalanche(acc.hi) };
+    i = 160;
+    while (i <= len) {
+        acc = xxh3_128_mix32b(acc, data, i - 32, i - 16, sec, 3 + i - 160, seed);
+        i = i + 32;
+    };
+    acc = xxh3_128_mix32b(acc, data, len - 16, len - 32, sec, 103, .wrapping_sub(0, seed));
+    return xxh3_128_finish_mid(acc, len, seed);
+};
+
+fun xxh3_128_short_or_mid(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: int): Hash128 = {
+    if (len <= 16) { return xxh3_128_len_0to16(data, len, sec, seed); };
+    if (len <= 128) { return xxh3_128_len_17to128(data, len, sec, seed); };
+    return xxh3_128_len_129to240(data, len, sec, seed);
+};
+
+fun xxh3_128_finalize_long(acc[bor]: arr[int, 8], sec[bor]: vec[u8], len: int): Hash128 = {
+    var slen: int = .len(sec);
+    var lo: int = xxh3_merge_accs(acc, sec, 11, .wrapping_mul(len, xxh_p64_1()));
+    var hi: int = xxh3_merge_accs(acc, sec, slen - 75, .bit_not(.wrapping_mul(len, xxh_p64_2())));
+    return { lo = lo, hi = hi };
+};
+
+fun[exp] xxh3_128(data[bor]: vec[u8]): Hash128 = {
+    var n: int = .len(data);
+    var sec: vec[u8] = xxh3_default_secret_vec();
+    if (n <= 240) { return xxh3_128_short_or_mid(data, n, [bor]sec, 0); };
+    var acc: arr[int, 8] = xxh3_hash_long_acc(data, [bor]sec);
+    return xxh3_128_finalize_long([bor]acc, [bor]sec, n);
+};
+
+fun[exp] xxh3_128_seeded(data[bor]: vec[u8], seed: int): Hash128 = {
+    var n: int = .len(data);
+    if (n <= 240) {
+        var def: vec[u8] = xxh3_default_secret_vec();
+        return xxh3_128_short_or_mid(data, n, [bor]def, seed);
+    };
+    var sec: vec[u8] = xxh3_derive_secret(seed);
+    var acc: arr[int, 8] = xxh3_hash_long_acc(data, [bor]sec);
+    return xxh3_128_finalize_long([bor]acc, [bor]sec, n);
+};
+
+fun[exp] xxh3_128_with_secret(data[bor]: vec[u8], secret[bor]: vec[u8]): Hash128 / HashError = {
+    var slen: int = .len(secret);
+    if (slen < XXH3_SECRET_MIN) { report HashError::InvalidKeyLength(slen); };
+    var n: int = .len(data);
+    if (n <= 240) { return xxh3_128_short_or_mid(data, n, secret, 0); };
+    var acc: arr[int, 8] = xxh3_hash_long_acc(data, secret);
+    return xxh3_128_finalize_long([bor]acc, secret, n);
+};
+
+// Streaming XXH3 core state shared by Xxh3_64 and Xxh3_128.
+typ Xxh3Core: rec = {
+    acc: arr[int, 8],
+    secret: vec[u8],
+    secret_limit: int,
+    nb_stripes_per_block: int,
+    nb_stripes_so_far: int,
+    buf: vec[u8],
+    buf_len: int,
+    total_len: int,
+    seed: int,
+    use_seed: bol,
+};
+
+fun zero_vec256(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(256);
+    var[mut] i: int = 0;
+    while (i < 256) { out.push(0); i = i + 1; };
+    return out;
+};
+
+fun xxh3_core_new(seed: int, use_seed: bol, secret: vec[u8]): Xxh3Core = {
+    var slen: int = .len(secret);
+    var slimit: int = slen - 64;
+    return {
+        acc = xxh3_init_acc(),
+        secret = secret,
+        secret_limit = slimit,
+        nb_stripes_per_block = slimit / 8,
+        nb_stripes_so_far = 0,
+        buf = zero_vec256(),
+        buf_len = 0,
+        total_len = 0,
+        seed = seed,
+        use_seed = use_seed,
+    };
+};
+
+typ ConsumeRes: rec = {
+    acc: arr[int, 8],
+    nb_stripes_so_far: int,
+    consumed_bytes: int,
+};
+
+fun xxh3_consume_stripes(
+    acc_in: arr[int, 8],
+    so_far_in: int,
+    per_block: int,
+    data[bor]: vec[u8],
+    d_off: int,
+    nb_stripes_in: int,
+    sec[bor]: vec[u8],
+    sec_limit: int,
+): ConsumeRes = {
+    var[mut] acc: arr[int, 8] = acc_in;
+    var[mut] so_far: int = so_far_in;
+    var[mut] off: int = d_off;
+    var[mut] rem: int = nb_stripes_in;
+    if (rem >= (per_block - so_far)) {
+        var[mut] take: int = per_block - so_far;
+        var[mut] s_off: int = so_far * 8;
+        while (true) {
+            acc = xxh3_accumulate_stripes(acc, data, off, sec, s_off, take);
+            acc = xxh3_scramble_acc(acc, sec, sec_limit);
+            off = off + (take * 64);
+            rem = rem - take;
+            if (rem < per_block) { break; };
+            take = per_block;
+            s_off = 0;
+        };
+        so_far = 0;
+    };
+    if (rem > 0) {
+        acc = xxh3_accumulate_stripes(acc, data, off, sec, so_far * 8, rem);
+        off = off + (rem * 64);
+        so_far = so_far + rem;
+    };
+    return { acc = acc, nb_stripes_so_far = so_far, consumed_bytes = off - d_off };
+};
+
+pro xxh3_core_update_slice(c[mut, bor]: Xxh3Core, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    c.total_len = .wrapping_add(c.total_len, count);
+    if (count <= (256 - c.buf_len)) {
+        var[mut] i: int = 0;
+        while (i < count) {
+            c.buf[c.buf_len + i] = data[off + i];
+            i = i + 1;
+        };
+        c.buf_len = c.buf_len + count;
+        return;
+    };
+    if (c.buf_len > 0) {
+        var load: int = 256 - c.buf_len;
+        var[mut] i: int = 0;
+        while (i < load) {
+            c.buf[c.buf_len + i] = data[off + i];
+            i = i + 1;
+        };
+        off = off + load;
+        var cur_acc: arr[int, 8] = c.acc;
+        var cur_sf: int = c.nb_stripes_so_far;
+        var pb: int = c.nb_stripes_per_block;
+        var slim: int = c.secret_limit;
+        var r1: ConsumeRes = xxh3_consume_stripes(cur_acc, cur_sf, pb, [bor]c.buf, 0, 4, [bor]c.secret, slim);
+        c.acc = r1.acc;
+        c.nb_stripes_so_far = r1.nb_stripes_so_far;
+        c.buf_len = 0;
+    };
+    if ((end - off) > 256) {
+        var nb_stripes: int = (end - 1 - off) / 64;
+        var cur_acc: arr[int, 8] = c.acc;
+        var cur_sf: int = c.nb_stripes_so_far;
+        var pb: int = c.nb_stripes_per_block;
+        var slim: int = c.secret_limit;
+        var r2: ConsumeRes = xxh3_consume_stripes(cur_acc, cur_sf, pb, data, off, nb_stripes, [bor]c.secret, slim);
+        c.acc = r2.acc;
+        c.nb_stripes_so_far = r2.nb_stripes_so_far;
+        off = off + r2.consumed_bytes;
+        var[mut] k: int = 0;
+        while (k < 64) {
+            c.buf[192 + k] = data[(off - 64) + k];
+            k = k + 1;
+        };
+    };
+    var rem: int = end - off;
+    var[mut] j: int = 0;
+    while (j < rem) {
+        c.buf[j] = data[off + j];
+        j = j + 1;
+    };
+    c.buf_len = rem;
+    return;
+};
+
+fun xxh3_core_digest_long(c[bor]: Xxh3Core): arr[int, 8] = {
+    var[mut] acc: arr[int, 8] = c.acc;
+    if (c.buf_len >= 64) {
+        var nb_stripes: int = (c.buf_len - 1) / 64;
+        var r: ConsumeRes = xxh3_consume_stripes(
+            acc,
+            c.nb_stripes_so_far,
+            c.nb_stripes_per_block,
+            [bor]c.buf,
+            0,
+            nb_stripes,
+            [bor]c.secret,
+            c.secret_limit,
+        );
+        acc = xxh3_accumulate_512(r.acc, [bor]c.buf, c.buf_len - 64, [bor]c.secret, c.secret_limit - 7);
+        return acc;
+    };
+    var catchup: int = 64 - c.buf_len;
+    var[mut] last_stripe: vec[u8] = {};
+    last_stripe.reserve(64);
+    var[mut] i: int = 0;
+    while (i < catchup) {
+        last_stripe.push(c.buf[(256 - catchup) + i]);
+        i = i + 1;
+    };
+    i = 0;
+    while (i < c.buf_len) {
+        last_stripe.push(c.buf[i]);
+        i = i + 1;
+    };
+    return xxh3_accumulate_512(acc, [bor]last_stripe, 0, [bor]c.secret, c.secret_limit - 7);
+};
+
+fun xxh3_core_clone(c[bor]: Xxh3Core): Xxh3Core = {
+    var[mut] s_copy: vec[u8] = {};
+    var slen: int = .len(c.secret);
+    s_copy.reserve(slen);
+    var[mut] i: int = 0;
+    while (i < slen) { s_copy.push(c.secret[i]); i = i + 1; };
+    var[mut] b_copy: vec[u8] = {};
+    b_copy.reserve(256);
+    i = 0;
+    while (i < 256) { b_copy.push(c.buf[i]); i = i + 1; };
+    return {
+        acc = c.acc,
+        secret = s_copy,
+        secret_limit = c.secret_limit,
+        nb_stripes_per_block = c.nb_stripes_per_block,
+        nb_stripes_so_far = c.nb_stripes_so_far,
+        buf = b_copy,
+        buf_len = c.buf_len,
+        total_len = c.total_len,
+        seed = c.seed,
+        use_seed = c.use_seed,
+    };
+};
+
+// Public streaming XXH3-64 hasher.
+typ[exp] Xxh3_64: rec = {
+    core: Xxh3Core,
+};
+
+fun[exp] xxh3_64_new(): Xxh3_64 = {
+    return { core = xxh3_core_new(0, false, xxh3_default_secret_vec()) };
+};
+
+fun[exp] xxh3_64_new_seeded(seed: int): Xxh3_64 = {
+    return { core = xxh3_core_new(seed, seed != 0, xxh3_derive_secret(seed)) };
+};
+
+pro[exp] xxh3_64_update_slice(h[mut, bor]: Xxh3_64, data[bor]: vec[u8], start: int, len: int): non = {
+    xxh3_core_update_slice([mut, bor]h.core, data, start, len);
+    return;
+};
+
+pro[exp] xxh3_64_update(h[mut, bor]: Xxh3_64, data[bor]: vec[u8]): non = {
+    xxh3_core_update_slice([mut, bor]h.core, data, 0, .len(data));
+    return;
+};
+
+pro[exp] xxh3_64_update_str(h[mut, bor]: Xxh3_64, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    xxh3_core_update_slice([mut, bor]h.core, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] xxh3_64_finalize(h[bor]: Xxh3_64): int = {
+    var tlen: int = h.core.total_len;
+    if (tlen > 240) {
+        var acc: arr[int, 8] = xxh3_core_digest_long([bor]h.core);
+        return xxh3_merge_accs([bor]acc, [bor]h.core.secret, 11, .wrapping_mul(tlen, xxh_p64_1()));
+    };
+    if (h.core.use_seed) {
+        var def: vec[u8] = xxh3_default_secret_vec();
+        var s: int = h.core.seed;
+        return xxh3_64_short_or_mid([bor]h.core.buf, tlen, [bor]def, s);
+    };
+    return xxh3_64_short_or_mid([bor]h.core.buf, tlen, [bor]h.core.secret, 0);
+};
+
+pro[exp] xxh3_64_reset(h[mut, bor]: Xxh3_64): non = {
+    h.core.acc = xxh3_init_acc();
+    h.core.nb_stripes_so_far = 0;
+    h.core.buf_len = 0;
+    h.core.total_len = 0;
+    return;
+};
+
+fun[exp] xxh3_64_clone(h[bor]: Xxh3_64): Xxh3_64 = {
+    return { core = xxh3_core_clone([bor]h.core) };
+};
+
+// Public streaming XXH3-128 hasher.
+typ[exp] Xxh3_128: rec = {
+    core: Xxh3Core,
+};
+
+fun[exp] xxh3_128_new(): Xxh3_128 = {
+    return { core = xxh3_core_new(0, false, xxh3_default_secret_vec()) };
+};
+
+fun[exp] xxh3_128_new_seeded(seed: int): Xxh3_128 = {
+    return { core = xxh3_core_new(seed, seed != 0, xxh3_derive_secret(seed)) };
+};
+
+pro[exp] xxh3_128_update_slice(h[mut, bor]: Xxh3_128, data[bor]: vec[u8], start: int, len: int): non = {
+    xxh3_core_update_slice([mut, bor]h.core, data, start, len);
+    return;
+};
+
+pro[exp] xxh3_128_update(h[mut, bor]: Xxh3_128, data[bor]: vec[u8]): non = {
+    xxh3_core_update_slice([mut, bor]h.core, data, 0, .len(data));
+    return;
+};
+
+pro[exp] xxh3_128_update_str(h[mut, bor]: Xxh3_128, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    xxh3_core_update_slice([mut, bor]h.core, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] xxh3_128_finalize(h[bor]: Xxh3_128): Hash128 = {
+    var tlen: int = h.core.total_len;
+    if (tlen > 240) {
+        var acc: arr[int, 8] = xxh3_core_digest_long([bor]h.core);
+        return xxh3_128_finalize_long([bor]acc, [bor]h.core.secret, tlen);
+    };
+    if (h.core.use_seed) {
+        var def: vec[u8] = xxh3_default_secret_vec();
+        var s: int = h.core.seed;
+        return xxh3_128_short_or_mid([bor]h.core.buf, tlen, [bor]def, s);
+    };
+    return xxh3_128_short_or_mid([bor]h.core.buf, tlen, [bor]h.core.secret, 0);
+};
+
+pro[exp] xxh3_128_reset(h[mut, bor]: Xxh3_128): non = {
+    h.core.acc = xxh3_init_acc();
+    h.core.nb_stripes_so_far = 0;
+    h.core.buf_len = 0;
+    h.core.total_len = 0;
+    return;
+};
+
+fun[exp] xxh3_128_clone(h[bor]: Xxh3_128): Xxh3_128 = {
+    return { core = xxh3_core_clone([bor]h.core) };
+};

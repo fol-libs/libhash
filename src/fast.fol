@@ -1,0 +1,158 @@
+// Fast non-cryptographic hashes: FNV-1a (32/64) and MurmurHash3 (x86-32 / x64-128).
+
+con FNV32_OFFSET: int = 0x811c9dc5;
+con FNV32_PRIME: int = 0x01000193;
+
+fun fnv64_offset(): int = {
+    return bits::u64_pair(0xcbf29ce4, 0x84222325);
+};
+
+fun fnv64_prime(): int = {
+    return bits::u64_pair(0x00000100, 0x000001b3);
+};
+
+fun[exp] fnv1a_32(data[bor]: vec[u8]): int = {
+    var n: int = .len(data);
+    var[mut] h: int = FNV32_OFFSET;
+    var[mut] i: int = 0;
+    while (i < n) {
+        h = bits::mul32(.bit_xor(h, bits::from_u8(data[i])), FNV32_PRIME);
+        i = i + 1;
+    };
+    return h;
+};
+
+fun[exp] fnv1a_32_str(text: str): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return fnv1a_32([bor]raw);
+};
+
+fun[exp] fnv1a_64(data[bor]: vec[u8]): int = {
+    var n: int = .len(data);
+    var prime: int = fnv64_prime();
+    var[mut] h: int = fnv64_offset();
+    var[mut] i: int = 0;
+    while (i < n) {
+        h = .wrapping_mul(.bit_xor(h, bits::from_u8(data[i])), prime);
+        i = i + 1;
+    };
+    return h;
+};
+
+fun[exp] fnv1a_64_str(text: str): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return fnv1a_64([bor]raw);
+};
+
+// MurmurHash3_x86_32.
+fun[exp] murmur3_32(data[bor]: vec[u8], seed: int): int = {
+    var c1: int = 0xcc9e2d51;
+    var c2: int = 0x1b873593;
+    var n: int = .len(data);
+    var[mut] h1: int = bits::mask32(seed);
+    var[mut] off: int = 0;
+    while (off + 4 <= n) {
+        var[mut] k1: int = bits::read_le32(data, off);
+        k1 = bits::mul32(k1, c1);
+        k1 = bits::rotl32(k1, 15);
+        k1 = bits::mul32(k1, c2);
+        h1 = .bit_xor(h1, k1);
+        h1 = bits::rotl32(h1, 13);
+        h1 = bits::add32(bits::mul32(h1, 5), 0xe6546b64);
+        off = off + 4;
+    };
+    var rem: int = n - off;
+    if (rem > 0) {
+        var[mut] k1: int = 0;
+        if (rem >= 3) { k1 = .bit_xor(k1, .shl(bits::from_u8(data[off + 2]), 16)); };
+        if (rem >= 2) { k1 = .bit_xor(k1, .shl(bits::from_u8(data[off + 1]), 8)); };
+        k1 = .bit_xor(k1, bits::from_u8(data[off]));
+        k1 = bits::mul32(k1, c1);
+        k1 = bits::rotl32(k1, 15);
+        k1 = bits::mul32(k1, c2);
+        h1 = .bit_xor(h1, k1);
+    };
+    h1 = .bit_xor(h1, bits::mask32(n));
+    h1 = .bit_xor(h1, .ushr(h1, 16));
+    h1 = bits::mul32(h1, 0x85ebca6b);
+    h1 = .bit_xor(h1, .ushr(h1, 13));
+    h1 = bits::mul32(h1, 0xc2b2ae35);
+    h1 = .bit_xor(h1, .ushr(h1, 16));
+    return bits::mask32(h1);
+};
+
+// MurmurHash3_x64_128.
+fun fmix64(k_in: int): int = {
+    var m1: int = bits::u64_pair(0xff51afd7, 0xed558ccd);
+    var m2: int = bits::u64_pair(0xc4ceb9fe, 0x1a85ec53);
+    var[mut] k: int = .bit_xor(k_in, .ushr(k_in, 33));
+    k = .wrapping_mul(k, m1);
+    k = .bit_xor(k, .ushr(k, 33));
+    k = .wrapping_mul(k, m2);
+    k = .bit_xor(k, .ushr(k, 33));
+    return k;
+};
+
+fun[exp] murmur3_128(data[bor]: vec[u8], seed: int): Hash128 = {
+    var c1: int = bits::u64_pair(0x87c37b91, 0x114253d5);
+    var c2: int = bits::u64_pair(0x4cf5ad43, 0x2745937f);
+    var n: int = .len(data);
+    var[mut] h1: int = seed;
+    var[mut] h2: int = seed;
+    var[mut] off: int = 0;
+    while (off + 16 <= n) {
+        var[mut] k1: int = bits::read_le64(data, off);
+        var[mut] k2: int = bits::read_le64(data, off + 8);
+        k1 = .wrapping_mul(k1, c1);
+        k1 = bits::rotl64(k1, 31);
+        k1 = .wrapping_mul(k1, c2);
+        h1 = .bit_xor(h1, k1);
+        h1 = bits::rotl64(h1, 27);
+        h1 = .wrapping_add(h1, h2);
+        h1 = .wrapping_add(.wrapping_mul(h1, 5), 0x52dce729);
+        k2 = .wrapping_mul(k2, c2);
+        k2 = bits::rotl64(k2, 33);
+        k2 = .wrapping_mul(k2, c1);
+        h2 = .bit_xor(h2, k2);
+        h2 = bits::rotl64(h2, 31);
+        h2 = .wrapping_add(h2, h1);
+        h2 = .wrapping_add(.wrapping_mul(h2, 5), 0x38495ab5);
+        off = off + 16;
+    };
+    var rem: int = n - off;
+    if (rem > 0) {
+        var[mut] k1: int = 0;
+        var[mut] k2: int = 0;
+        if (rem > 8) {
+            var[mut] i: int = rem - 1;
+            while (i >= 8) {
+                k2 = .bit_xor(k2, .shl(bits::from_u8(data[off + i]), (i - 8) * 8));
+                i = i - 1;
+            };
+            k2 = .wrapping_mul(k2, c2);
+            k2 = bits::rotl64(k2, 33);
+            k2 = .wrapping_mul(k2, c1);
+            h2 = .bit_xor(h2, k2);
+        };
+        var[mut] lo_lim: int = rem;
+        if (lo_lim > 8) { lo_lim = 8; };
+        var[mut] j: int = lo_lim - 1;
+        while (j >= 0) {
+            k1 = .bit_xor(k1, .shl(bits::from_u8(data[off + j]), j * 8));
+            j = j - 1;
+        };
+        k1 = .wrapping_mul(k1, c1);
+        k1 = bits::rotl64(k1, 31);
+        k1 = .wrapping_mul(k1, c2);
+        h1 = .bit_xor(h1, k1);
+    };
+    h1 = .bit_xor(h1, n);
+    h2 = .bit_xor(h2, n);
+    h1 = .wrapping_add(h1, h2);
+    h2 = .wrapping_add(h2, h1);
+    h1 = fmix64(h1);
+    h2 = fmix64(h2);
+    h1 = .wrapping_add(h1, h2);
+    h2 = .wrapping_add(h2, h1);
+    return { lo = h1, hi = h2 };
+};

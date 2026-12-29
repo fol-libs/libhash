@@ -1,0 +1,229 @@
+// Chunk-boundary streaming equivalence sweep across all streaming hashers and checksums.
+
+fun make_fuzz_4099(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(4099);
+    var[mut] i: int = 0;
+    while (i < 4099) {
+        out.push(libhash::bits::to_u8((i * 131) + 17));
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[] sweep_crypto_alg(buf[bor]: vec[u8], alg: libhash::HashAlg): int = {
+    var expected: vec[u8] = libhash::hash_bytes(alg, buf);
+    var sizes: arr[int, 15] = { 1, 7, 31, 63, 64, 65, 127, 128, 136, 168, 240, 241, 1023, 1024, 1025 };
+    var n: int = .len(buf);
+    var[mut] ok: bol = true;
+    var[mut] si: int = 0;
+    while (si < 15) {
+        var step: int = sizes[si];
+        var[mut] h: libhash::AnyHasher = libhash::any_hasher_new(alg);
+        var[mut] off: int = 0;
+        while (off < n) {
+            libhash::any_hasher_update_slice([mut, bor]h, buf, off, step);
+            off = off + step;
+        };
+        var got: vec[u8] = libhash::any_hasher_finalize([bor]h);
+        if (not libhash::ct_eq_bytes([bor]got, [bor]expected)) { ok = false; };
+        si = si + 1;
+    };
+    // Pseudo-random split schedule + non-destructive finalize, clone, and reset.
+    var[mut] hr: libhash::AnyHasher = libhash::any_hasher_new(alg);
+    var[mut] rng: int = 42;
+    var[mut] off: int = 0;
+    var[mut] cloned: bol = false;
+    var[mut] hc: libhash::AnyHasher = libhash::any_hasher_new(alg);
+    while (off < n) {
+        rng = libhash::bits::add32(libhash::bits::mul32(rng, 1664525), 1013904223);
+        var step: int = 1 + (.ushr(rng, 16) % 257);
+        libhash::any_hasher_update_slice([mut, bor]hr, buf, off, step);
+        off = off + step;
+        if (not cloned and off >= 1500) {
+            var _mid: vec[u8] = libhash::any_hasher_finalize([bor]hr);
+            hc = libhash::any_hasher_clone([bor]hr);
+            cloned = true;
+        };
+    };
+    var got_r: vec[u8] = libhash::any_hasher_finalize([bor]hr);
+    if (not libhash::ct_eq_bytes([bor]got_r, [bor]expected)) { ok = false; };
+    libhash::any_hasher_update_str([mut, bor]hc, "fork");
+    var got_c: vec[u8] = libhash::any_hasher_finalize([bor]hc);
+    if (libhash::ct_eq_bytes([bor]got_c, [bor]expected)) { ok = false; };
+    libhash::any_hasher_reset([mut, bor]hr);
+    libhash::any_hasher_update([mut, bor]hr, buf);
+    var got_reset: vec[u8] = libhash::any_hasher_finalize([bor]hr);
+    if (not libhash::ct_eq_bytes([bor]got_reset, [bor]expected)) { ok = false; };
+    return expect_true("streaming sweep " + libhash::alg_name(alg), ok);
+};
+
+pro[] test_streaming_crypto_and_xofs(): int = {
+    var[mut] bad: int = 0;
+    var buf: vec[u8] = make_fuzz_4099();
+
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha224);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha256);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha384);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha512);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha512_256);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha3_224);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha3_256);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha3_384);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha3_512);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Keccak256);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Blake3);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha1);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Md5);
+
+    // SHAKE128 & SHAKE256 + HMAC streaming sweep.
+    var exp_s128: vec[u8] = libhash::shake128([bor]buf, 200);
+    var exp_s256: vec[u8] = libhash::shake256([bor]buf, 200);
+    var key: vec[u8] = .str_bytes("streaming-hmac-key-0123456789");
+    var exp_hm256: vec[u8] = libhash::hmac_bytes(libhash::HashAlg::Sha256, [bor]key, [bor]buf);
+    var exp_hmb3: vec[u8] = libhash::hmac_bytes(libhash::HashAlg::Blake3, [bor]key, [bor]buf);
+
+    var[mut] x128: libhash::Shake128 = libhash::shake128_new();
+    var[mut] x256: libhash::Shake256 = libhash::shake256_new();
+    var[mut] hm256: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha256, [bor]key);
+    var[mut] hmb3: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Blake3, [bor]key);
+    var[mut] rng: int = 99;
+    var[mut] off: int = 0;
+    while (off < 4099) {
+        rng = libhash::bits::add32(libhash::bits::mul32(rng, 1664525), 1013904223);
+        var step: int = 1 + (.ushr(rng, 16) % 199);
+        libhash::shake128_update_slice([mut, bor]x128, [bor]buf, off, step);
+        libhash::shake256_update_slice([mut, bor]x256, [bor]buf, off, step);
+        libhash::hmac_update_slice([mut, bor]hm256, [bor]buf, off, step);
+        libhash::hmac_update_slice([mut, bor]hmb3, [bor]buf, off, step);
+        off = off + step;
+    };
+    var[mut] got128: vec[u8] = {};
+    var[mut] got256: vec[u8] = {};
+    libhash::shake128_squeeze([mut, bor]x128, [mut, bor]got128, 200);
+    libhash::shake256_squeeze([mut, bor]x256, [mut, bor]got256, 200);
+    bad = bad + expect_true("streaming sweep SHAKE128/256 & HMAC (SHA256/BLAKE3)",
+        libhash::ct_eq_bytes([bor]got128, [bor]exp_s128)
+        and libhash::ct_eq_bytes([bor]got256, [bor]exp_s256)
+        and libhash::hmac_verify([bor]hm256, [bor]exp_hm256)
+        and libhash::hmac_verify([bor]hmb3, [bor]exp_hmb3));
+
+    return bad;
+};
+
+pro[] test_streaming_fast_and_checksums(): int = {
+    var[mut] bad: int = 0;
+    var buf: vec[u8] = make_fuzz_4099();
+    var p64: int = libhash::bits::u64_pair(0x9E3779B1, 0x85EBCA87);
+    var k0: int = libhash::bits::u64_pair(0x07060504, 0x03020100);
+    var k1: int = libhash::bits::u64_pair(0x0f0e0d0c, 0x0b0a0908);
+
+    var exp_x32: int = libhash::xxh32([bor]buf, 0x12345678);
+    var exp_x64: int = libhash::xxh64([bor]buf, p64);
+    var exp_x3_64: int = libhash::xxh3_64([bor]buf);
+    var exp_x3_64s: int = libhash::xxh3_64_seeded([bor]buf, p64);
+    var exp_x3_128: str = libhash::xxh3_128([bor]buf).to_hex();
+    var exp_x3_128s: str = libhash::xxh3_128_seeded([bor]buf, p64).to_hex();
+    var exp_sip24: int = libhash::siphash24(k0, k1, [bor]buf);
+    var exp_sip13: int = libhash::siphash13(k0, k1, [bor]buf);
+    var exp_c32_i: int = libhash::crc32_ieee([bor]buf);
+    var exp_c32_c: int = libhash::crc32_castagnoli([bor]buf);
+    var exp_c32_k: int = libhash::crc32_koopman([bor]buf);
+    var exp_c64_e: int = libhash::crc64_ecma([bor]buf);
+    var exp_c64_i: int = libhash::crc64_iso([bor]buf);
+    var exp_adler: int = libhash::adler32([bor]buf);
+
+    var sizes: arr[int, 15] = { 1, 7, 31, 63, 64, 65, 127, 128, 136, 168, 240, 241, 1023, 1024, 1025 };
+    var[mut] all_ok: bol = true;
+    var[mut] si: int = 0;
+    while (si < 15) {
+        var step: int = sizes[si];
+        var[mut] hx32: libhash::Xxh32 = libhash::xxh32_new(0x12345678);
+        var[mut] hx64: libhash::Xxh64 = libhash::xxh64_new(p64);
+        var[mut] hx3: libhash::Xxh3_64 = libhash::xxh3_64_new();
+        var[mut] hx3s: libhash::Xxh3_64 = libhash::xxh3_64_new_seeded(p64);
+        var[mut] hx128: libhash::Xxh3_128 = libhash::xxh3_128_new();
+        var[mut] hx128s: libhash::Xxh3_128 = libhash::xxh3_128_new_seeded(p64);
+        var[mut] hs24: libhash::SipHash = libhash::siphash24_new(k0, k1);
+        var[mut] hs13: libhash::SipHash = libhash::siphash13_new(k0, k1);
+        var[mut] hc32i: libhash::Crc32 = libhash::crc32_ieee_new();
+        var[mut] hc32c: libhash::Crc32 = libhash::crc32_castagnoli_new();
+        var[mut] hc32k: libhash::Crc32 = libhash::crc32_koopman_new();
+        var[mut] hc64e: libhash::Crc64 = libhash::crc64_ecma_new();
+        var[mut] hc64i: libhash::Crc64 = libhash::crc64_iso_new();
+        var[mut] had: libhash::Adler32 = libhash::adler32_new();
+        var[mut] off: int = 0;
+        while (off < 4099) {
+            libhash::xxh32_update_slice([mut, bor]hx32, [bor]buf, off, step);
+            libhash::xxh64_update_slice([mut, bor]hx64, [bor]buf, off, step);
+            libhash::xxh3_64_update_slice([mut, bor]hx3, [bor]buf, off, step);
+            libhash::xxh3_64_update_slice([mut, bor]hx3s, [bor]buf, off, step);
+            libhash::xxh3_128_update_slice([mut, bor]hx128, [bor]buf, off, step);
+            libhash::xxh3_128_update_slice([mut, bor]hx128s, [bor]buf, off, step);
+            libhash::siphash_update_slice([mut, bor]hs24, [bor]buf, off, step);
+            libhash::siphash_update_slice([mut, bor]hs13, [bor]buf, off, step);
+            libhash::crc32_update_slice([mut, bor]hc32i, [bor]buf, off, step);
+            libhash::crc32_update_slice([mut, bor]hc32c, [bor]buf, off, step);
+            libhash::crc32_update_slice([mut, bor]hc32k, [bor]buf, off, step);
+            libhash::crc64_update_slice([mut, bor]hc64e, [bor]buf, off, step);
+            libhash::crc64_update_slice([mut, bor]hc64i, [bor]buf, off, step);
+            libhash::adler32_update_slice([mut, bor]had, [bor]buf, off, step);
+            off = off + step;
+        };
+        if (libhash::xxh32_finalize([bor]hx32) != exp_x32) { all_ok = false; };
+        if (libhash::xxh64_finalize([bor]hx64) != exp_x64) { all_ok = false; };
+        if (libhash::xxh3_64_finalize([bor]hx3) != exp_x3_64) { all_ok = false; };
+        if (libhash::xxh3_64_finalize([bor]hx3s) != exp_x3_64s) { all_ok = false; };
+        if (libhash::xxh3_128_finalize([bor]hx128).to_hex() != exp_x3_128) { all_ok = false; };
+        if (libhash::xxh3_128_finalize([bor]hx128s).to_hex() != exp_x3_128s) { all_ok = false; };
+        if (libhash::siphash_finalize([bor]hs24) != exp_sip24) { all_ok = false; };
+        if (libhash::siphash_finalize([bor]hs13) != exp_sip13) { all_ok = false; };
+        if (libhash::crc32_finalize([bor]hc32i) != exp_c32_i) { all_ok = false; };
+        if (libhash::crc32_finalize([bor]hc32c) != exp_c32_c) { all_ok = false; };
+        if (libhash::crc32_finalize([bor]hc32k) != exp_c32_k) { all_ok = false; };
+        if (libhash::crc64_finalize([bor]hc64e) != exp_c64_e) { all_ok = false; };
+        if (libhash::crc64_finalize([bor]hc64i) != exp_c64_i) { all_ok = false; };
+        if (libhash::adler32_finalize([bor]had) != exp_adler) { all_ok = false; };
+        si = si + 1;
+    };
+    bad = bad + expect_true("streaming sweep XXH32/64/XXH3-64/128, SipHash-2-4/1-3, CRC32/64, Adler32", all_ok);
+
+    // Non-destructive finalize, clone, reset on XXH3-64 and SipHash-2-4 across 240/241 transition.
+    var[mut] xh: libhash::Xxh3_64 = libhash::xxh3_64_new_seeded(p64);
+    libhash::xxh3_64_update_slice([mut, bor]xh, [bor]buf, 0, 240);
+    var mid_240: int = libhash::xxh3_64_finalize([bor]xh);
+    var sub240: vec[u8] = slice_vec_u8([bor]buf, 0, 240);
+    var[mut] xhc: libhash::Xxh3_64 = libhash::xxh3_64_clone([bor]xh);
+    libhash::xxh3_64_update_slice([mut, bor]xh, [bor]buf, 240, 3859);
+    libhash::xxh3_64_update_str([mut, bor]xhc, "fork");
+    var full_after_mid: int = libhash::xxh3_64_finalize([bor]xh);
+    libhash::xxh3_64_reset([mut, bor]xh);
+    libhash::xxh3_64_update([mut, bor]xh, [bor]buf);
+    bad = bad + expect_true("XXH3-64 non-destructive finalize across 240->4099B, clone, reset",
+        mid_240 == libhash::xxh3_64_seeded([bor]sub240, p64)
+        and full_after_mid == exp_x3_64s
+        and libhash::xxh3_64_finalize([bor]xhc) != exp_x3_64s
+        and libhash::xxh3_64_finalize([bor]xh) == exp_x3_64s);
+
+    var[mut] sh: libhash::SipHash = libhash::siphash24_new(k0, k1);
+    libhash::siphash_update_slice([mut, bor]sh, [bor]buf, 0, 100);
+    var[mut] shc: libhash::SipHash = libhash::siphash_clone([bor]sh);
+    libhash::siphash_update_slice([mut, bor]sh, [bor]buf, 100, 3999);
+    libhash::siphash_update_str([mut, bor]shc, "fork");
+    var sh_full: int = libhash::siphash_finalize([bor]sh);
+    libhash::siphash_reset([mut, bor]sh);
+    libhash::siphash_update([mut, bor]sh, [bor]buf);
+    bad = bad + expect_true("SipHash-2-4 non-destructive finalize, clone, reset",
+        sh_full == exp_sip24
+        and libhash::siphash_finalize([bor]shc) != exp_sip24
+        and libhash::siphash_finalize([bor]sh) == exp_sip24);
+
+    return bad;
+};
+
+pro[] run_streaming_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_streaming_crypto_and_xofs();
+    bad = bad + test_streaming_fast_and_checksums();
+    return bad;
+};

@@ -1,0 +1,195 @@
+// SipHash-2-4 and SipHash-1-3 keyed 64-bit PRF (streaming and one-shot).
+
+fun sip_v0_init(k0: int): int = {
+    return .bit_xor(k0, bits::u64_pair(0x736f6d65, 0x70736575));
+};
+
+fun sip_v1_init(k1: int): int = {
+    return .bit_xor(k1, bits::u64_pair(0x646f7261, 0x6e646f6d));
+};
+
+fun sip_v2_init(k0: int): int = {
+    return .bit_xor(k0, bits::u64_pair(0x6c796765, 0x6e657261));
+};
+
+fun sip_v3_init(k1: int): int = {
+    return .bit_xor(k1, bits::u64_pair(0x74656462, 0x79746573));
+};
+
+fun sip_rounds(st: arr[int, 4], count: int): arr[int, 4] = {
+    var[mut] v0: int = st[0];
+    var[mut] v1: int = st[1];
+    var[mut] v2: int = st[2];
+    var[mut] v3: int = st[3];
+    var[mut] i: int = 0;
+    while (i < count) {
+        v0 = .wrapping_add(v0, v1);
+        v1 = .bit_xor(bits::rotl64(v1, 13), v0);
+        v0 = bits::rotl64(v0, 32);
+        v2 = .wrapping_add(v2, v3);
+        v3 = .bit_xor(bits::rotl64(v3, 16), v2);
+        v0 = .wrapping_add(v0, v3);
+        v3 = .bit_xor(bits::rotl64(v3, 21), v0);
+        v2 = .wrapping_add(v2, v1);
+        v1 = .bit_xor(bits::rotl64(v1, 17), v2);
+        v2 = bits::rotl64(v2, 32);
+        i = i + 1;
+    };
+    return { v0, v1, v2, v3 };
+};
+
+fun sip_compress(st: arr[int, 4], m: int, c_rounds: int): arr[int, 4] = {
+    var s0: arr[int, 4] = { st[0], st[1], st[2], .bit_xor(st[3], m) };
+    var s1: arr[int, 4] = sip_rounds(s0, c_rounds);
+    return { .bit_xor(s1[0], m), s1[1], s1[2], s1[3] };
+};
+
+fun zero_buf8(): arr[u8, 8] = {
+    return { 0, 0, 0, 0, 0, 0, 0, 0 };
+};
+
+typ[exp] SipHash: rec = {
+    k0: int,
+    k1: int,
+    c_rounds: int,
+    d_rounds: int,
+    v: arr[int, 4],
+    buf: arr[u8, 8],
+    buf_len: int,
+    total_len: int,
+};
+
+fun siphash_init(k0: int, k1: int, c_rounds: int, d_rounds: int): SipHash = {
+    return {
+        k0 = k0,
+        k1 = k1,
+        c_rounds = c_rounds,
+        d_rounds = d_rounds,
+        v = { sip_v0_init(k0), sip_v1_init(k1), sip_v2_init(k0), sip_v3_init(k1) },
+        buf = zero_buf8(),
+        buf_len = 0,
+        total_len = 0,
+    };
+};
+
+fun[exp] siphash24_new(k0: int, k1: int): SipHash = {
+    return siphash_init(k0, k1, 2, 4);
+};
+
+fun[exp] siphash13_new(k0: int, k1: int): SipHash = {
+    return siphash_init(k0, k1, 1, 3);
+};
+
+pro[exp] siphash_update_slice(h[mut, bor]: SipHash, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    h.total_len = .wrapping_add(h.total_len, count);
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 8) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 8) {
+            var m: int = bits::read_le64_bytes(
+                h.buf[0], h.buf[1], h.buf[2], h.buf[3],
+                h.buf[4], h.buf[5], h.buf[6], h.buf[7],
+            );
+            var cur_v: arr[int, 4] = h.v;
+            h.v = sip_compress(cur_v, m, h.c_rounds);
+            h.buf_len = 0;
+        };
+    };
+    while (off + 8 <= end) {
+        var m: int = bits::read_le64(data, off);
+        var cur_v: arr[int, 4] = h.v;
+        h.v = sip_compress(cur_v, m, h.c_rounds);
+        off = off + 8;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] siphash_update(h[mut, bor]: SipHash, data[bor]: vec[u8]): non = {
+    siphash_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] siphash_update_str(h[mut, bor]: SipHash, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    siphash_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] siphash_finalize(h[bor]: SipHash): int = {
+    var[mut] b: int = .shl(.bit_and(h.total_len, 255), 56);
+    var[mut] i: int = 0;
+    while (i < h.buf_len) {
+        b = .bit_or(b, .shl(bits::from_u8(h.buf[i]), i * 8));
+        i = i + 1;
+    };
+    var s1: arr[int, 4] = sip_compress(h.v, b, h.c_rounds);
+    var s2: arr[int, 4] = { s1[0], s1[1], .bit_xor(s1[2], 0xFF), s1[3] };
+    var s3: arr[int, 4] = sip_rounds(s2, h.d_rounds);
+    return .bit_xor(.bit_xor(s3[0], s3[1]), .bit_xor(s3[2], s3[3]));
+};
+
+pro[exp] siphash_reset(h[mut, bor]: SipHash): non = {
+    h.v = { sip_v0_init(h.k0), sip_v1_init(h.k1), sip_v2_init(h.k0), sip_v3_init(h.k1) };
+    h.buf = zero_buf8();
+    h.buf_len = 0;
+    h.total_len = 0;
+    return;
+};
+
+fun[exp] siphash_clone(h[bor]: SipHash): SipHash = {
+    return {
+        k0 = h.k0,
+        k1 = h.k1,
+        c_rounds = h.c_rounds,
+        d_rounds = h.d_rounds,
+        v = h.v,
+        buf = h.buf,
+        buf_len = h.buf_len,
+        total_len = h.total_len,
+    };
+};
+
+fun siphash_oneshot(k0: int, k1: int, data[bor]: vec[u8], c_rounds: int, d_rounds: int): int = {
+    var n: int = .len(data);
+    var[mut] v: arr[int, 4] = { sip_v0_init(k0), sip_v1_init(k1), sip_v2_init(k0), sip_v3_init(k1) };
+    var[mut] off: int = 0;
+    while (off + 8 <= n) {
+        v = sip_compress(v, bits::read_le64(data, off), c_rounds);
+        off = off + 8;
+    };
+    var[mut] b: int = .shl(.bit_and(n, 255), 56);
+    var[mut] i: int = 0;
+    while (off < n) {
+        b = .bit_or(b, .shl(bits::from_u8(data[off]), i * 8));
+        off = off + 1;
+        i = i + 1;
+    };
+    v = sip_compress(v, b, c_rounds);
+    v[2] = .bit_xor(v[2], 0xFF);
+    v = sip_rounds(v, d_rounds);
+    return .bit_xor(.bit_xor(v[0], v[1]), .bit_xor(v[2], v[3]));
+};
+
+fun[exp] siphash24(k0: int, k1: int, data[bor]: vec[u8]): int = {
+    return siphash_oneshot(k0, k1, data, 2, 4);
+};
+
+fun[exp] siphash13(k0: int, k1: int, data[bor]: vec[u8]): int = {
+    return siphash_oneshot(k0, k1, data, 1, 3);
+};
