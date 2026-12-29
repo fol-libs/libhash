@@ -599,6 +599,41 @@ fun sha384_iv(): arr[int, 8] = {
     };
 };
 
+fun words64_to_digest28(st: arr[int, 8]): Digest28 = {
+    var[mut] out: arr[u8, 28] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 3) {
+        var w: int = st[i];
+        var o: int = i * 8;
+        var[mut] s: int = 56;
+        var[mut] j: int = 0;
+        while (j < 8) {
+            out[o + j] = bits::to_u8(.ushr(w, s));
+            s = s - 8;
+            j = j + 1;
+        };
+        i = i + 1;
+    };
+    var w3: int = st[3];
+    out[24] = bits::to_u8(.ushr(w3, 56));
+    out[25] = bits::to_u8(.ushr(w3, 48));
+    out[26] = bits::to_u8(.ushr(w3, 40));
+    out[27] = bits::to_u8(.ushr(w3, 32));
+    return { bytes = out };
+};
+
+fun sha512_224_iv(): arr[int, 8] = {
+    return {
+        bits::u64_pair(0x8c3d37c8, 0x19544da2), bits::u64_pair(0x73e19966, 0x89dcd4d6),
+        bits::u64_pair(0x1dfab7ae, 0x32ff9c82), bits::u64_pair(0x679dd514, 0x582f9fcf),
+        bits::u64_pair(0x0f6d2b69, 0x7bd44da8), bits::u64_pair(0x77e36f73, 0x04c48942),
+        bits::u64_pair(0x3f9d85a8, 0x6a1d36c8), bits::u64_pair(0x1112e6ad, 0x91d692a1),
+    };
+};
+
 fun sha512_256_iv(): arr[int, 8] = {
     return {
         bits::u64_pair(0x22312194, 0xfc2bf72c), bits::u64_pair(0x9f555fa3, 0xc84c64c2),
@@ -927,4 +962,111 @@ fun[exp] sha512_256_hex(text: str): str = {
 
 fun[exp] sha512_256_bytes_hex(data[bor]: vec[u8]): str = {
     return sha512_256(data).to_hex();
+};
+
+// SHA-512/224 streaming hasher and one-shot routines.
+typ[exp] Sha512_224()(Hasher): rec = {
+    state: arr[int, 8],
+    buf: arr[u8, 128],
+    buf_len: int,
+    total_lo: int,
+    total_hi: int,
+};
+
+fun[exp] sha512_224_new(): Sha512_224 = {
+    return { state = sha512_224_iv(), buf = zero_buf128(), buf_len = 0, total_lo = 0, total_hi = 0 };
+};
+
+pro[exp] sha512_224_update_slice(h[mut, bor]: Sha512_224, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] count: int = len;
+    if (count > avail) { count = avail; };
+    var[mut] off: int = start;
+    var end: int = off + count;
+    var next_lo: int = .wrapping_add(h.total_lo, count);
+    if (.ult(next_lo, h.total_lo)) {
+        h.total_hi = .wrapping_add(h.total_hi, 1);
+    };
+    h.total_lo = next_lo;
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 128) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 128) {
+            var st_cur: arr[int, 8] = h.state;
+            h.state = sha512_compress_block(st_cur, [bor]h.buf);
+            h.buf_len = 0;
+        };
+    };
+    while (off + 128 <= end) {
+        h.state = sha512_compress_vec(h.state, data, off);
+        off = off + 128;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha512_224_update(h[mut, bor]: Sha512_224, data[bor]: vec[u8]): non = {
+    sha512_224_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha512_224_update_str(h[mut, bor]: Sha512_224, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha512_224_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha512_224_finalize(h[bor]: Sha512_224): Digest28 = {
+    var words: arr[int, 8] = sha512_finalize_words(h.state, h.buf, h.buf_len, h.total_lo, h.total_hi);
+    return words64_to_digest28(words);
+};
+
+pro[exp] sha512_224_reset(h[mut, bor]: Sha512_224): non = {
+    h.state = sha512_224_iv();
+    h.buf = zero_buf128();
+    h.buf_len = 0;
+    h.total_lo = 0;
+    h.total_hi = 0;
+    return;
+};
+
+fun[exp] sha512_224_clone(h[bor]: Sha512_224): Sha512_224 = {
+    return {
+        state = h.state,
+        buf = h.buf,
+        buf_len = h.buf_len,
+        total_lo = h.total_lo,
+        total_hi = h.total_hi,
+    };
+};
+
+fun[exp] (Sha512_224)output_size(): int = { return 28; };
+fun[exp] (Sha512_224)block_size(): int = { return 128; };
+fun[exp] (Sha512_224)finalize_vec(): vec[u8] = { return sha512_224_finalize([bor]self).to_vec(); };
+fun[exp] (Sha512_224)finalize_hex(): str = { return sha512_224_finalize([bor]self).to_hex(); };
+
+fun[exp] sha512_224(data[bor]: vec[u8]): Digest28 = {
+    return words64_to_digest28(sha512_oneshot_words(sha512_224_iv(), data));
+};
+
+fun[exp] sha512_224_str(text: str): Digest28 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha512_224([bor]raw);
+};
+
+fun[exp] sha512_224_hex(text: str): str = {
+    return sha512_224_str(text).to_hex();
+};
+
+fun[exp] sha512_224_bytes_hex(data[bor]: vec[u8]): str = {
+    return sha512_224(data).to_hex();
 };

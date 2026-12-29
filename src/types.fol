@@ -20,6 +20,7 @@ typ[exp] HashAlg: ent = {
     con Sha256;
     con Sha384;
     con Sha512;
+    con Sha512_224;
     con Sha512_256;
     con Sha3_224;
     con Sha3_256;
@@ -67,6 +68,7 @@ fun[exp] alg_output_size(alg: HashAlg): int = {
         is(HashAlg::Md5) { return 16; }
         is(HashAlg::Sha1) { return 20; }
         is(HashAlg::Sha224) { return 28; }
+        is(HashAlg::Sha512_224) { return 28; }
         is(HashAlg::Sha3_224) { return 28; }
         is(HashAlg::Sha256) { return 32; }
         is(HashAlg::Sha512_256) { return 32; }
@@ -91,6 +93,7 @@ fun[exp] alg_block_size(alg: HashAlg): int = {
         is(HashAlg::Sha3_384) { return 104; }
         is(HashAlg::Sha384) { return 128; }
         is(HashAlg::Sha512) { return 128; }
+        is(HashAlg::Sha512_224) { return 128; }
         is(HashAlg::Sha512_256) { return 128; }
         is(HashAlg::Sha3_256) { return 136; }
         is(HashAlg::Keccak256) { return 136; }
@@ -112,6 +115,7 @@ fun[exp] alg_name(alg: HashAlg): str = {
         is(HashAlg::Sha256) { return "sha256"; }
         is(HashAlg::Sha384) { return "sha384"; }
         is(HashAlg::Sha512) { return "sha512"; }
+        is(HashAlg::Sha512_224) { return "sha512-224"; }
         is(HashAlg::Sha512_256) { return "sha512-256"; }
         is(HashAlg::Sha3_224) { return "sha3-224"; }
         is(HashAlg::Sha3_256) { return "sha3-256"; }
@@ -130,6 +134,7 @@ fun[exp] alg_from_name(name: str): HashAlg / HashError = {
     if (low == "sha256" or low == "sha-256") { return HashAlg::Sha256; };
     if (low == "sha384" or low == "sha-384") { return HashAlg::Sha384; };
     if (low == "sha512" or low == "sha-512") { return HashAlg::Sha512; };
+    if (low == "sha512-224" or low == "sha-512/224" or low == "sha512_224") { return HashAlg::Sha512_224; };
     if (low == "sha512-256" or low == "sha-512/256" or low == "sha512_256") { return HashAlg::Sha512_256; };
     if (low == "sha3-224" or low == "sha3_224") { return HashAlg::Sha3_224; };
     if (low == "sha3-256" or low == "sha3_256") { return HashAlg::Sha3_256; };
@@ -163,25 +168,25 @@ thm[exp] alg_output_size_positive(a: HashAlg):
 alg_output_size(a) == 16 or alg_output_size(a) == 20 or alg_output_size(a) == 28
 or alg_output_size(a) == 32 or alg_output_size(a) == 48 or alg_output_size(a) == 64 = prf {
     cas a;
-    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
+    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
 };
 
 thm[exp] alg_block_size_bounds(a: HashAlg):
 64 <= alg_block_size(a) and alg_block_size(a) <= 168 = prf {
     cas a;
-    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
+    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
 };
 
 thm[exp] alg_hex_len_double(a: HashAlg):
 alg_hex_len(a) == 2 * alg_output_size(a) = prf {
     cas a;
-    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
+    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
 };
 
 thm[exp] hkdf_max_output_bound(a: HashAlg):
 hkdf_max_len(a) == 255 * alg_output_size(a) and hkdf_max_len(a) <= 16320 = prf {
     cas a;
-    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
+    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
 };
 
 thm[exp] blake3_cv_stack_bound(bits_in: int):

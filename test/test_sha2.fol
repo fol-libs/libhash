@@ -137,6 +137,34 @@ pro[] test_sha384_sha512_and_512_256(): int = {
     bad = bad + expect_true("sha512-256 million-'a'",
         h256t.finalize_hex() == "9a59a052930187a97038cae692f30708aa6491923ef5194394dc68d56c74fb21");
 
+    // SHA-512/224 NIST FIPS 180-4 vectors, streaming, and AnyHasher/HMAC integration.
+    bad = bad + expect_true("sha512-224 empty/abc/m56/m112",
+        libhash::sha512_224_hex("") == "6ed0dd02806fa89e25de060c19d3ac86cabb87d6a0ddd05c333b84f4"
+        and libhash::sha512_224_hex("abc") == "4634270f707b6a54daae7530460842e20e37ed265ceee9a43e8924aa"
+        and libhash::sha512_224_hex(m56) == "e5302d6d54bb242275d1e7622d68df6eb02dedd13f564c13dbda2174"
+        and libhash::sha512_224_hex(m112) == "23fec5bb94d60b23308192640b0c453335d664734fe40e7268674af9");
+
+    var[mut] h224t: libhash::Sha512_224 = libhash::sha512_224_new();
+    ci = 0;
+    while (ci < 1000) {
+        libhash::sha512_224_update([mut, bor]h224t, [bor]chunk_a);
+        ci = ci + 1;
+    };
+    var[mut] a512_224: libhash::AnyHasher = libhash::any_hasher_new(libhash::HashAlg::Sha512_224);
+    libhash::any_hasher_update_str([mut, bor]a512_224, "abc");
+    var[mut] parsed_224: bol = true;
+    var alg224: libhash::HashAlg = libhash::alg_from_name("sha-512/224") || on(_e) {
+        parsed_224 = false;
+        libhash::HashAlg::Sha256
+    };
+    bad = bad + expect_true("sha512-224 million-'a', Hasher protocol, and AnyHasher dispatch",
+        h224t.finalize_hex() == "37ab331d76f0d36de422bd0edeb22a28accd487b7a8453ae965dd287"
+        and h224t.output_size() == 28
+        and h224t.block_size() == 128
+        and libhash::any_hasher_finalize_hex([bor]a512_224) == libhash::sha512_224_hex("abc")
+        and parsed_224
+        and libhash::alg_name(alg224) == "sha512-224");
+
     // 56-byte message cross-check on SHA-384 and SHA-512/256.
     bad = bad + expect_true("sha384/sha512-256 56-byte message",
         libhash::sha384_hex(m56) == "3391fdddfc8dc7393707a65b1b4709397cf8b1d162af05abfe8f450de5f36bc6b0455a8520bc4e6f5fe95b1fe3c8452b"

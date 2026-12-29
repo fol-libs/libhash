@@ -1,17 +1,30 @@
-// Slicing-by-8 CRC-32 (IEEE, Castagnoli, Koopman) with GF(2) combine, and CRC-64 (ECMA, ISO).
+// CRC-32 (IEEE, Castagnoli, Koopman) and CRC-64 (ECMA, ISO) with slicing-by-8 and GF(2) combine.
 
-fun crc32_poly_for(alg: ChecksumAlg): int = {
+fun checksum_alg_name(alg: ChecksumAlg): str = {
     when(alg) {
-        is(ChecksumAlg::Crc32Castagnoli) { return tables::CRC32_POLY_CASTAGNOLI; }
-        is(ChecksumAlg::Crc32Koopman) { return tables::CRC32_POLY_KOOPMAN; }
-        * { return tables::CRC32_POLY_IEEE; }
+        is(ChecksumAlg::Crc32Ieee) { return "crc32-ieee"; }
+        is(ChecksumAlg::Crc32Castagnoli) { return "crc32-castagnoli"; }
+        is(ChecksumAlg::Crc32Koopman) { return "crc32-koopman"; }
+        is(ChecksumAlg::Crc64Ecma) { return "crc64-ecma"; }
+        is(ChecksumAlg::Crc64Iso) { return "crc64-iso"; }
+        is(ChecksumAlg::Adler32) { return "adler32"; }
     };
 };
 
-fun crc64_poly_for(alg: ChecksumAlg): int = {
+fun crc32_poly_checked(alg: ChecksumAlg): int / HashError = {
     when(alg) {
+        is(ChecksumAlg::Crc32Ieee) { return tables::CRC32_POLY_IEEE; }
+        is(ChecksumAlg::Crc32Castagnoli) { return tables::CRC32_POLY_CASTAGNOLI; }
+        is(ChecksumAlg::Crc32Koopman) { return tables::CRC32_POLY_KOOPMAN; }
+        * { report HashError::UnsupportedAlgorithm(checksum_alg_name(alg)); }
+    };
+};
+
+fun crc64_poly_checked(alg: ChecksumAlg): int / HashError = {
+    when(alg) {
+        is(ChecksumAlg::Crc64Ecma) { return tables::crc64_poly_ecma(); }
         is(ChecksumAlg::Crc64Iso) { return tables::crc64_poly_iso(); }
-        * { return tables::crc64_poly_ecma(); }
+        * { report HashError::UnsupportedAlgorithm(checksum_alg_name(alg)); }
     };
 };
 
@@ -64,8 +77,7 @@ typ[exp] Crc32: rec = {
     lut: vec[int],
 };
 
-fun[exp] crc32_new(alg: ChecksumAlg): Crc32 = {
-    var poly: int = crc32_poly_for(alg);
+fun crc32_from_poly(alg: ChecksumAlg, poly: int): Crc32 = {
     return {
         alg = alg,
         poly = poly,
@@ -74,9 +86,22 @@ fun[exp] crc32_new(alg: ChecksumAlg): Crc32 = {
     };
 };
 
-fun[exp] crc32_ieee_new(): Crc32 = { return crc32_new(ChecksumAlg::Crc32Ieee); };
-fun[exp] crc32_castagnoli_new(): Crc32 = { return crc32_new(ChecksumAlg::Crc32Castagnoli); };
-fun[exp] crc32_koopman_new(): Crc32 = { return crc32_new(ChecksumAlg::Crc32Koopman); };
+fun[exp] crc32_new(alg: ChecksumAlg): Crc32 / HashError = {
+    var poly: int = crc32_poly_checked(alg) || report;
+    return crc32_from_poly(alg, poly);
+};
+
+fun[exp] crc32_ieee_new(): Crc32 = {
+    return crc32_from_poly(ChecksumAlg::Crc32Ieee, tables::CRC32_POLY_IEEE);
+};
+
+fun[exp] crc32_castagnoli_new(): Crc32 = {
+    return crc32_from_poly(ChecksumAlg::Crc32Castagnoli, tables::CRC32_POLY_CASTAGNOLI);
+};
+
+fun[exp] crc32_koopman_new(): Crc32 = {
+    return crc32_from_poly(ChecksumAlg::Crc32Koopman, tables::CRC32_POLY_KOOPMAN);
+};
 
 pro[exp] crc32_update_slice(c[mut, bor]: Crc32, data[bor]: vec[u8], start: int, len: int): non = {
     var cur: int = c.state;
@@ -116,9 +141,22 @@ fun[exp] crc32_clone(c[bor]: Crc32): Crc32 = {
     return { alg = c.alg, poly = c.poly, state = c.state, lut = copy_lut };
 };
 
+// One-shot CRC-32 uses a stack 256-entry table for short inputs and slicing-by-8 for >= 256B.
 fun crc32_oneshot(poly: int, data[bor]: vec[u8]): int = {
-    var lut: vec[int] = tables::build_crc32_s8_lut(poly);
-    var st: int = crc32_step_slice(bits::U32_MASK, [bor]lut, data, 0, .len(data));
+    var n: int = .len(data);
+    if (n < 256) {
+        var lut: arr[int, 256] = tables::build_crc32_byte_lut(poly);
+        var[mut] c: int = bits::U32_MASK;
+        var[mut] i: int = 0;
+        while (i < n) {
+            var idx: int = .bit_and(.bit_xor(c, bits::from_u8(data[i])), 255);
+            c = .bit_xor(.ushr(c, 8), lut[idx]);
+            i = i + 1;
+        };
+        return bits::mask32(.bit_xor(c, bits::U32_MASK));
+    };
+    var lut8: vec[int] = tables::build_crc32_s8_lut(poly);
+    var st: int = crc32_step_slice(bits::U32_MASK, [bor]lut8, data, 0, n);
     return .bit_xor(st, bits::U32_MASK);
 };
 
@@ -177,11 +215,11 @@ fun gf2_matrix_square(mat[bor]: arr[int, 32]): arr[int, 32] = {
     return sq;
 };
 
-fun[exp] crc32_combine(alg: ChecksumAlg, crc1_in: int, crc2_in: int, len2: int): int = {
+fun[exp] crc32_combine(alg: ChecksumAlg, crc1_in: int, crc2_in: int, len2: int): int / HashError = {
+    var poly: int = crc32_poly_checked(alg) || report;
     var c1: int = bits::mask32(crc1_in);
     var c2: int = bits::mask32(crc2_in);
     if (len2 <= 0) { return c1; };
-    var poly: int = crc32_poly_for(alg);
     var[mut] odd: arr[int, 32] = {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -258,8 +296,7 @@ typ[exp] Crc64: rec = {
     lut: vec[int],
 };
 
-fun[exp] crc64_new(alg: ChecksumAlg): Crc64 = {
-    var poly: int = crc64_poly_for(alg);
+fun crc64_from_poly(alg: ChecksumAlg, poly: int): Crc64 = {
     return {
         alg = alg,
         poly = poly,
@@ -268,8 +305,18 @@ fun[exp] crc64_new(alg: ChecksumAlg): Crc64 = {
     };
 };
 
-fun[exp] crc64_ecma_new(): Crc64 = { return crc64_new(ChecksumAlg::Crc64Ecma); };
-fun[exp] crc64_iso_new(): Crc64 = { return crc64_new(ChecksumAlg::Crc64Iso); };
+fun[exp] crc64_new(alg: ChecksumAlg): Crc64 / HashError = {
+    var poly: int = crc64_poly_checked(alg) || report;
+    return crc64_from_poly(alg, poly);
+};
+
+fun[exp] crc64_ecma_new(): Crc64 = {
+    return crc64_from_poly(ChecksumAlg::Crc64Ecma, tables::crc64_poly_ecma());
+};
+
+fun[exp] crc64_iso_new(): Crc64 = {
+    return crc64_from_poly(ChecksumAlg::Crc64Iso, tables::crc64_poly_iso());
+};
 
 pro[exp] crc64_update_slice(c[mut, bor]: Crc64, data[bor]: vec[u8], start: int, len: int): non = {
     var cur: int = c.state;
@@ -310,8 +357,20 @@ fun[exp] crc64_clone(c[bor]: Crc64): Crc64 = {
 };
 
 fun crc64_oneshot(poly: int, data[bor]: vec[u8]): int = {
-    var lut: vec[int] = tables::build_crc64_s8_lut(poly);
-    var st: int = crc64_step_slice(.bit_not(0), [bor]lut, data, 0, .len(data));
+    var n: int = .len(data);
+    if (n < 256) {
+        var lut: arr[int, 256] = tables::build_crc64_byte_lut(poly);
+        var[mut] c: int = .bit_not(0);
+        var[mut] i: int = 0;
+        while (i < n) {
+            var idx: int = .bit_and(.bit_xor(c, bits::from_u8(data[i])), 255);
+            c = .bit_xor(.ushr(c, 8), lut[idx]);
+            i = i + 1;
+        };
+        return .bit_not(c);
+    };
+    var lut8: vec[int] = tables::build_crc64_s8_lut(poly);
+    var st: int = crc64_step_slice(.bit_not(0), [bor]lut8, data, 0, n);
     return .bit_not(st);
 };
 
@@ -333,12 +392,78 @@ fun[exp] crc64_iso_str(text: str): int = {
     return crc64_iso([bor]raw);
 };
 
+// GF(2) 64x64 matrix multiplication and squaring for O(log len2) CRC-64 combine.
+fun zero_mat64(): arr[int, 64] = {
+    return {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+};
+
+fun gf2_matrix64_times(mat[bor]: arr[int, 64], vec_in: int): int = {
+    var[mut] sum: int = 0;
+    var[mut] v: int = vec_in;
+    var[mut] i: int = 0;
+    while (v != 0 and i < 64) {
+        if (.bit_and(v, 1) != 0) {
+            sum = .bit_xor(sum, mat[i]);
+        };
+        v = .ushr(v, 1);
+        i = i + 1;
+    };
+    return sum;
+};
+
+fun gf2_matrix64_square(mat[bor]: arr[int, 64]): arr[int, 64] = {
+    var[mut] sq: arr[int, 64] = zero_mat64();
+    var[mut] n: int = 0;
+    while (n < 64) {
+        sq[n] = gf2_matrix64_times(mat, mat[n]);
+        n = n + 1;
+    };
+    return sq;
+};
+
+fun[exp] crc64_combine(alg: ChecksumAlg, crc1: int, crc2: int, len2: int): int / HashError = {
+    var poly: int = crc64_poly_checked(alg) || report;
+    if (len2 <= 0) { return crc1; };
+    var[mut] odd: arr[int, 64] = zero_mat64();
+    odd[0] = poly;
+    var[mut] row: int = 1;
+    var[mut] n: int = 1;
+    while (n < 64) {
+        odd[n] = row;
+        if (n < 63) { row = .shl(row, 1); };
+        n = n + 1;
+    };
+    var[mut] even: arr[int, 64] = gf2_matrix64_square([bor]odd);
+    odd = gf2_matrix64_square([bor]even);
+    var[mut] rem: int = len2;
+    var[mut] res: int = crc1;
+    while (rem > 0) {
+        even = gf2_matrix64_square([bor]odd);
+        if (.bit_and(rem, 1) != 0) {
+            res = gf2_matrix64_times([bor]even, res);
+        };
+        rem = .ushr(rem, 1);
+        if (rem == 0) { break; };
+        odd = gf2_matrix64_square([bor]even);
+        if (.bit_and(rem, 1) != 0) {
+            res = gf2_matrix64_times([bor]odd, res);
+        };
+        rem = .ushr(rem, 1);
+    };
+    return .bit_xor(res, crc2);
+};
+
 // 64 KiB streaming CRC-32 file helpers.
 pro[exp] crc32_file_alg(alg: ChecksumAlg, path: str): int / HashError = {
+    var[mut] c: Crc32 = crc32_new(alg) || report;
     if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
     var fh: int = std::fs::open_read(path);
     if (fh < 0) { report HashError::IoError(std::os::error()); };
-    var[mut] c: Crc32 = crc32_new(alg);
     while (true) {
         var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
         if (.len(chunk) == 0) {

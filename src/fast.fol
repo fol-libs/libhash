@@ -81,6 +81,11 @@ fun[exp] murmur3_32(data[bor]: vec[u8], seed: int): int = {
     return bits::mask32(h1);
 };
 
+fun[exp] murmur3_32_str(text: str, seed: int): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return murmur3_32([bor]raw, seed);
+};
+
 // MurmurHash3_x64_128.
 fun fmix64(k_in: int): int = {
     var m1: int = bits::u64_pair(0xff51afd7, 0xed558ccd);
@@ -155,4 +160,9 @@ fun[exp] murmur3_128(data[bor]: vec[u8], seed: int): Hash128 = {
     h1 = .wrapping_add(h1, h2);
     h2 = .wrapping_add(h2, h1);
     return { lo = h1, hi = h2 };
+};
+
+fun[exp] murmur3_128_str(text: str, seed: int): Hash128 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return murmur3_128([bor]raw, seed);
 };

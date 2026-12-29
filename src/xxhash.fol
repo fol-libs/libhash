@@ -206,6 +206,11 @@ fun[exp] xxh32(data[bor]: vec[u8], seed_in: int): int = {
     return xxh32_avalanche(acc);
 };
 
+fun[exp] xxh32_str(text: str, seed: int): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return xxh32([bor]raw, seed);
+};
+
 // XXH64 streaming and one-shot implementation.
 fun xxh64_round(acc: int, input: int): int = {
     var a: int = .wrapping_add(acc, .wrapping_mul(input, xxh_p64_2()));
@@ -422,6 +427,11 @@ fun[exp] xxh64(data[bor]: vec[u8], seed: int): int = {
         off = off + 1;
     };
     return xxh64_avalanche(acc);
+};
+
+fun[exp] xxh64_str(text: str, seed: int): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return xxh64([bor]raw, seed);
 };
 
 // XXH3 shared primitives, secret derivation, and scalar stripe accumulation.
@@ -649,23 +659,218 @@ fun xxh3_64_short_or_mid(data[bor]: vec[u8], len: int, sec[bor]: vec[u8], seed: 
     return xxh3_64_len_129to240(data, len, sec, seed);
 };
 
+// Stack-allocated 192B secret helpers for zero-alloc one-shot XXH3.
+fun read_le32_a192(sec[bor]: arr[u8, 192], off: int): int = {
+    return bits::read_le32_bytes(sec[off], sec[off + 1], sec[off + 2], sec[off + 3]);
+};
+
+fun read_le64_a192(sec[bor]: arr[u8, 192], off: int): int = {
+    return bits::read_le64_bytes(
+        sec[off], sec[off + 1], sec[off + 2], sec[off + 3],
+        sec[off + 4], sec[off + 5], sec[off + 6], sec[off + 7],
+    );
+};
+
+fun xxh3_derive_secret_arr(seed: int): arr[u8, 192] = {
+    var[mut] out: arr[u8, 192] = tables::xxh3_default_secret();
+    if (seed == 0) { return out; };
+    var[mut] i: int = 0;
+    while (i < 12) {
+        var o: int = i * 16;
+        var lo: int = .wrapping_add(read_le64_a192([bor]out, o), seed);
+        var hi: int = .wrapping_sub(read_le64_a192([bor]out, o + 8), seed);
+        var[mut] b: int = 0;
+        while (b < 8) {
+            out[o + b] = bits::to_u8(.ushr(lo, b * 8));
+            out[o + 8 + b] = bits::to_u8(.ushr(hi, b * 8));
+            b = b + 1;
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+fun xxh3_mix16b_a192(data[bor]: vec[u8], d_off: int, sec[bor]: arr[u8, 192], s_off: int, seed: int): int = {
+    var in_lo: int = bits::read_le64(data, d_off);
+    var in_hi: int = bits::read_le64(data, d_off + 8);
+    var sec_lo: int = .wrapping_add(read_le64_a192(sec, s_off), seed);
+    var sec_hi: int = .wrapping_sub(read_le64_a192(sec, s_off + 8), seed);
+    return xxh3_mul128_fold64(.bit_xor(in_lo, sec_lo), .bit_xor(in_hi, sec_hi));
+};
+
+fun xxh3_accumulate_512_a192(acc_in: arr[int, 8], data[bor]: vec[u8], d_off: int, sec[bor]: arr[u8, 192], s_off: int): arr[int, 8] = {
+    var[mut] acc: arr[int, 8] = acc_in;
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var data_val: int = bits::read_le64(data, d_off + (i * 8));
+        var data_key: int = .bit_xor(data_val, read_le64_a192(sec, s_off + (i * 8)));
+        var swap_i: int = .bit_xor(i, 1);
+        acc[swap_i] = .wrapping_add(acc[swap_i], data_val);
+        var prod: int = .wrapping_mul(bits::mask32(data_key), .ushr(data_key, 32));
+        acc[i] = .wrapping_add(acc[i], prod);
+        i = i + 1;
+    };
+    return acc;
+};
+
+fun xxh3_accumulate_stripes_a192(
+    acc_in: arr[int, 8],
+    data[bor]: vec[u8],
+    d_off: int,
+    sec[bor]: arr[u8, 192],
+    s_off: int,
+    nb_stripes: int,
+): arr[int, 8] = {
+    var[mut] acc: arr[int, 8] = acc_in;
+    var[mut] n: int = 0;
+    while (n < nb_stripes) {
+        acc = xxh3_accumulate_512_a192(acc, data, d_off + (n * 64), sec, s_off + (n * 8));
+        n = n + 1;
+    };
+    return acc;
+};
+
+fun xxh3_scramble_acc_a192(acc_in: arr[int, 8], sec[bor]: arr[u8, 192], s_off: int): arr[int, 8] = {
+    var[mut] acc: arr[int, 8] = acc_in;
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var key64: int = read_le64_a192(sec, s_off + (i * 8));
+        var a: int = .bit_xor(acc[i], .ushr(acc[i], 47));
+        acc[i] = .wrapping_mul(.bit_xor(a, key64), XXH_P32_1);
+        i = i + 1;
+    };
+    return acc;
+};
+
+fun xxh3_merge_accs_a192(acc[bor]: arr[int, 8], sec[bor]: arr[u8, 192], s_off: int, start: int): int = {
+    var[mut] res: int = start;
+    var[mut] i: int = 0;
+    while (i < 4) {
+        var a0: int = .bit_xor(acc[2 * i], read_le64_a192(sec, s_off + (16 * i)));
+        var a1: int = .bit_xor(acc[(2 * i) + 1], read_le64_a192(sec, s_off + (16 * i) + 8));
+        res = .wrapping_add(res, xxh3_mul128_fold64(a0, a1));
+        i = i + 1;
+    };
+    return xxh3_avalanche(res);
+};
+
+fun xxh3_hash_long_acc_a192(data[bor]: vec[u8], sec[bor]: arr[u8, 192]): arr[int, 8] = {
+    var n: int = .len(data);
+    var nb_stripes_per_block: int = 16;
+    var block_len: int = 1024;
+    var nb_blocks: int = (n - 1) / block_len;
+    var[mut] acc: arr[int, 8] = xxh3_init_acc();
+    var[mut] b: int = 0;
+    while (b < nb_blocks) {
+        acc = xxh3_accumulate_stripes_a192(acc, data, b * block_len, sec, 0, nb_stripes_per_block);
+        acc = xxh3_scramble_acc_a192(acc, sec, 128);
+        b = b + 1;
+    };
+    var nb_stripes: int = ((n - 1) - (block_len * nb_blocks)) / 64;
+    acc = xxh3_accumulate_stripes_a192(acc, data, nb_blocks * block_len, sec, 0, nb_stripes);
+    acc = xxh3_accumulate_512_a192(acc, data, n - 64, sec, 121);
+    return acc;
+};
+
+fun xxh3_64_len_0to16_a192(data[bor]: vec[u8], len: int, sec[bor]: arr[u8, 192], seed: int): int = {
+    if (len > 8) {
+        var bf1: int = .wrapping_add(.bit_xor(read_le64_a192(sec, 24), read_le64_a192(sec, 32)), seed);
+        var bf2: int = .wrapping_sub(.bit_xor(read_le64_a192(sec, 40), read_le64_a192(sec, 48)), seed);
+        var in_lo: int = .bit_xor(bits::read_le64(data, 0), bf1);
+        var in_hi: int = .bit_xor(bits::read_le64(data, len - 8), bf2);
+        var acc: int = .wrapping_add(
+            .wrapping_add(len, bits::bswap64(in_lo)),
+            .wrapping_add(in_hi, xxh3_mul128_fold64(in_lo, in_hi)),
+        );
+        return xxh3_avalanche(acc);
+    };
+    if (len >= 4) {
+        var s: int = .bit_xor(seed, .shl(bits::bswap32(bits::mask32(seed)), 32));
+        var in1: int = bits::read_le32(data, 0);
+        var in2: int = bits::read_le32(data, len - 4);
+        var bf: int = .wrapping_sub(.bit_xor(read_le64_a192(sec, 8), read_le64_a192(sec, 16)), s);
+        var in64: int = .wrapping_add(in2, .shl(in1, 32));
+        return xxh3_rrmxmx(.bit_xor(in64, bf), len);
+    };
+    if (len > 0) {
+        var c1: int = bits::from_u8(data[0]);
+        var c2: int = bits::from_u8(data[.ushr(len, 1)]);
+        var c3: int = bits::from_u8(data[len - 1]);
+        var combined: int = .bit_or(
+            .bit_or(.shl(c1, 16), .shl(c2, 24)),
+            .bit_or(c3, .shl(len, 8)),
+        );
+        var bf: int = .wrapping_add(.bit_xor(read_le32_a192(sec, 0), read_le32_a192(sec, 4)), seed);
+        return xxh64_avalanche(.bit_xor(combined, bf));
+    };
+    return xxh64_avalanche(.bit_xor(seed, .bit_xor(read_le64_a192(sec, 56), read_le64_a192(sec, 64))));
+};
+
+fun xxh3_64_len_17to128_a192(data[bor]: vec[u8], len: int, sec[bor]: arr[u8, 192], seed: int): int = {
+    var[mut] acc: int = .wrapping_mul(len, xxh_p64_1());
+    if (len > 32) {
+        if (len > 64) {
+            if (len > 96) {
+                acc = .wrapping_add(acc, xxh3_mix16b_a192(data, 48, sec, 96, seed));
+                acc = .wrapping_add(acc, xxh3_mix16b_a192(data, len - 64, sec, 112, seed));
+            };
+            acc = .wrapping_add(acc, xxh3_mix16b_a192(data, 32, sec, 64, seed));
+            acc = .wrapping_add(acc, xxh3_mix16b_a192(data, len - 48, sec, 80, seed));
+        };
+        acc = .wrapping_add(acc, xxh3_mix16b_a192(data, 16, sec, 32, seed));
+        acc = .wrapping_add(acc, xxh3_mix16b_a192(data, len - 32, sec, 48, seed));
+    };
+    acc = .wrapping_add(acc, xxh3_mix16b_a192(data, 0, sec, 0, seed));
+    acc = .wrapping_add(acc, xxh3_mix16b_a192(data, len - 16, sec, 16, seed));
+    return xxh3_avalanche(acc);
+};
+
+fun xxh3_64_len_129to240_a192(data[bor]: vec[u8], len: int, sec[bor]: arr[u8, 192], seed: int): int = {
+    var[mut] acc: int = .wrapping_mul(len, xxh_p64_1());
+    var nb_rounds: int = len / 16;
+    var[mut] i: int = 0;
+    while (i < 8) {
+        acc = .wrapping_add(acc, xxh3_mix16b_a192(data, 16 * i, sec, 16 * i, seed));
+        i = i + 1;
+    };
+    var[mut] acc_end: int = xxh3_mix16b_a192(data, len - 16, sec, 119, seed);
+    acc = xxh3_avalanche(acc);
+    i = 8;
+    while (i < nb_rounds) {
+        acc_end = .wrapping_add(acc_end, xxh3_mix16b_a192(data, 16 * i, sec, (16 * (i - 8)) + 3, seed));
+        i = i + 1;
+    };
+    return xxh3_avalanche(.wrapping_add(acc, acc_end));
+};
+
+fun xxh3_64_short_or_mid_a192(data[bor]: vec[u8], len: int, sec[bor]: arr[u8, 192], seed: int): int = {
+    if (len <= 16) { return xxh3_64_len_0to16_a192(data, len, sec, seed); };
+    if (len <= 128) { return xxh3_64_len_17to128_a192(data, len, sec, seed); };
+    return xxh3_64_len_129to240_a192(data, len, sec, seed);
+};
+
 fun[exp] xxh3_64(data[bor]: vec[u8]): int = {
     var n: int = .len(data);
-    var sec: vec[u8] = xxh3_default_secret_vec();
-    if (n <= 240) { return xxh3_64_short_or_mid(data, n, [bor]sec, 0); };
-    var acc: arr[int, 8] = xxh3_hash_long_acc(data, [bor]sec);
-    return xxh3_merge_accs([bor]acc, [bor]sec, 11, .wrapping_mul(n, xxh_p64_1()));
+    var sec: arr[u8, 192] = tables::xxh3_default_secret();
+    if (n <= 240) { return xxh3_64_short_or_mid_a192(data, n, [bor]sec, 0); };
+    var acc: arr[int, 8] = xxh3_hash_long_acc_a192(data, [bor]sec);
+    return xxh3_merge_accs_a192([bor]acc, [bor]sec, 11, .wrapping_mul(n, xxh_p64_1()));
+};
+
+fun[exp] xxh3_64_str(text: str): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return xxh3_64([bor]raw);
 };
 
 fun[exp] xxh3_64_seeded(data[bor]: vec[u8], seed: int): int = {
     var n: int = .len(data);
     if (n <= 240) {
-        var def: vec[u8] = xxh3_default_secret_vec();
-        return xxh3_64_short_or_mid(data, n, [bor]def, seed);
+        var def: arr[u8, 192] = tables::xxh3_default_secret();
+        return xxh3_64_short_or_mid_a192(data, n, [bor]def, seed);
     };
-    var sec: vec[u8] = xxh3_derive_secret(seed);
-    var acc: arr[int, 8] = xxh3_hash_long_acc(data, [bor]sec);
-    return xxh3_merge_accs([bor]acc, [bor]sec, 11, .wrapping_mul(n, xxh_p64_1()));
+    var sec: arr[u8, 192] = xxh3_derive_secret_arr(seed);
+    var acc: arr[int, 8] = xxh3_hash_long_acc_a192(data, [bor]sec);
+    return xxh3_merge_accs_a192([bor]acc, [bor]sec, 11, .wrapping_mul(n, xxh_p64_1()));
 };
 
 fun[exp] xxh3_64_with_secret(data[bor]: vec[u8], secret[bor]: vec[u8]): int / HashError = {
@@ -805,23 +1010,144 @@ fun xxh3_128_finalize_long(acc[bor]: arr[int, 8], sec[bor]: vec[u8], len: int): 
     return { lo = lo, hi = hi };
 };
 
+fun xxh3_128_mix32b_a192(
+    acc_in: Hash128,
+    data[bor]: vec[u8],
+    d1: int,
+    d2: int,
+    sec[bor]: arr[u8, 192],
+    s_off: int,
+    seed: int,
+): Hash128 = {
+    var[mut] lo: int = .wrapping_add(acc_in.lo, xxh3_mix16b_a192(data, d1, sec, s_off, seed));
+    lo = .bit_xor(lo, .wrapping_add(bits::read_le64(data, d2), bits::read_le64(data, d2 + 8)));
+    var[mut] hi: int = .wrapping_add(acc_in.hi, xxh3_mix16b_a192(data, d2, sec, s_off + 16, seed));
+    hi = .bit_xor(hi, .wrapping_add(bits::read_le64(data, d1), bits::read_le64(data, d1 + 8)));
+    return { lo = lo, hi = hi };
+};
+
+fun xxh3_128_len_0to16_a192(data[bor]: vec[u8], len: int, sec[bor]: arr[u8, 192], seed: int): Hash128 = {
+    if (len > 8) {
+        var bfl: int = .wrapping_sub(.bit_xor(read_le64_a192(sec, 32), read_le64_a192(sec, 40)), seed);
+        var bfh: int = .wrapping_add(.bit_xor(read_le64_a192(sec, 48), read_le64_a192(sec, 56)), seed);
+        var in_lo: int = bits::read_le64(data, 0);
+        var in_hi_raw: int = bits::read_le64(data, len - 8);
+        var m: bits::U128 = bits::umul128(.bit_xor(.bit_xor(in_lo, in_hi_raw), bfl), xxh_p64_1());
+        var[mut] mlo: int = .wrapping_add(m.lo, .shl(len - 1, 54));
+        var in_hi: int = .bit_xor(in_hi_raw, bfh);
+        var mhi: int = .wrapping_add(
+            m.hi,
+            .wrapping_add(in_hi, .wrapping_mul(bits::mask32(in_hi), XXH_P32_2 - 1)),
+        );
+        mlo = .bit_xor(mlo, bits::bswap64(mhi));
+        var h: bits::U128 = bits::umul128(mlo, xxh_p64_2());
+        var hhi: int = .wrapping_add(h.hi, .wrapping_mul(mhi, xxh_p64_2()));
+        return { lo = xxh3_avalanche(h.lo), hi = xxh3_avalanche(hhi) };
+    };
+    if (len >= 4) {
+        var s: int = .bit_xor(seed, .shl(bits::bswap32(bits::mask32(seed)), 32));
+        var in_lo: int = bits::read_le32(data, 0);
+        var in_hi: int = bits::read_le32(data, len - 4);
+        var in64: int = .wrapping_add(in_lo, .shl(in_hi, 32));
+        var bf: int = .wrapping_add(.bit_xor(read_le64_a192(sec, 16), read_le64_a192(sec, 24)), s);
+        var m: bits::U128 = bits::umul128(.bit_xor(in64, bf), .wrapping_add(xxh_p64_1(), .shl(len, 2)));
+        var mhi: int = .wrapping_add(m.hi, .shl(m.lo, 1));
+        var[mut] mlo: int = .bit_xor(m.lo, .ushr(mhi, 3));
+        mlo = .bit_xor(mlo, .ushr(mlo, 35));
+        mlo = .wrapping_mul(mlo, xxh_mx2());
+        mlo = .bit_xor(mlo, .ushr(mlo, 28));
+        return { lo = mlo, hi = xxh3_avalanche(mhi) };
+    };
+    if (len > 0) {
+        var c1: int = bits::from_u8(data[0]);
+        var c2: int = bits::from_u8(data[.ushr(len, 1)]);
+        var c3: int = bits::from_u8(data[len - 1]);
+        var combl: int = .bit_or(
+            .bit_or(.shl(c1, 16), .shl(c2, 24)),
+            .bit_or(c3, .shl(len, 8)),
+        );
+        var combh: int = bits::rotl32(bits::bswap32(combl), 13);
+        var bfl: int = .wrapping_add(.bit_xor(read_le32_a192(sec, 0), read_le32_a192(sec, 4)), seed);
+        var bfh: int = .wrapping_sub(.bit_xor(read_le32_a192(sec, 8), read_le32_a192(sec, 12)), seed);
+        return {
+            lo = xxh64_avalanche(.bit_xor(combl, bfl)),
+            hi = xxh64_avalanche(.bit_xor(combh, bfh)),
+        };
+    };
+    var bfl: int = .bit_xor(read_le64_a192(sec, 64), read_le64_a192(sec, 72));
+    var bfh: int = .bit_xor(read_le64_a192(sec, 80), read_le64_a192(sec, 88));
+    return {
+        lo = xxh64_avalanche(.bit_xor(seed, bfl)),
+        hi = xxh64_avalanche(.bit_xor(seed, bfh)),
+    };
+};
+
+fun xxh3_128_len_17to128_a192(data[bor]: vec[u8], len: int, sec[bor]: arr[u8, 192], seed: int): Hash128 = {
+    var[mut] acc: Hash128 = { lo = .wrapping_mul(len, xxh_p64_1()), hi = 0 };
+    if (len > 32) {
+        if (len > 64) {
+            if (len > 96) {
+                acc = xxh3_128_mix32b_a192(acc, data, 48, len - 64, sec, 96, seed);
+            };
+            acc = xxh3_128_mix32b_a192(acc, data, 32, len - 48, sec, 64, seed);
+        };
+        acc = xxh3_128_mix32b_a192(acc, data, 16, len - 32, sec, 32, seed);
+    };
+    acc = xxh3_128_mix32b_a192(acc, data, 0, len - 16, sec, 0, seed);
+    return xxh3_128_finish_mid(acc, len, seed);
+};
+
+fun xxh3_128_len_129to240_a192(data[bor]: vec[u8], len: int, sec[bor]: arr[u8, 192], seed: int): Hash128 = {
+    var[mut] acc: Hash128 = { lo = .wrapping_mul(len, xxh_p64_1()), hi = 0 };
+    var[mut] i: int = 32;
+    while (i < 160) {
+        acc = xxh3_128_mix32b_a192(acc, data, i - 32, i - 16, sec, i - 32, seed);
+        i = i + 32;
+    };
+    acc = { lo = xxh3_avalanche(acc.lo), hi = xxh3_avalanche(acc.hi) };
+    i = 160;
+    while (i <= len) {
+        acc = xxh3_128_mix32b_a192(acc, data, i - 32, i - 16, sec, 3 + i - 160, seed);
+        i = i + 32;
+    };
+    acc = xxh3_128_mix32b_a192(acc, data, len - 16, len - 32, sec, 103, .wrapping_sub(0, seed));
+    return xxh3_128_finish_mid(acc, len, seed);
+};
+
+fun xxh3_128_short_or_mid_a192(data[bor]: vec[u8], len: int, sec[bor]: arr[u8, 192], seed: int): Hash128 = {
+    if (len <= 16) { return xxh3_128_len_0to16_a192(data, len, sec, seed); };
+    if (len <= 128) { return xxh3_128_len_17to128_a192(data, len, sec, seed); };
+    return xxh3_128_len_129to240_a192(data, len, sec, seed);
+};
+
+fun xxh3_128_finalize_long_a192(acc[bor]: arr[int, 8], sec[bor]: arr[u8, 192], len: int): Hash128 = {
+    var lo: int = xxh3_merge_accs_a192(acc, sec, 11, .wrapping_mul(len, xxh_p64_1()));
+    var hi: int = xxh3_merge_accs_a192(acc, sec, 117, .bit_not(.wrapping_mul(len, xxh_p64_2())));
+    return { lo = lo, hi = hi };
+};
+
 fun[exp] xxh3_128(data[bor]: vec[u8]): Hash128 = {
     var n: int = .len(data);
-    var sec: vec[u8] = xxh3_default_secret_vec();
-    if (n <= 240) { return xxh3_128_short_or_mid(data, n, [bor]sec, 0); };
-    var acc: arr[int, 8] = xxh3_hash_long_acc(data, [bor]sec);
-    return xxh3_128_finalize_long([bor]acc, [bor]sec, n);
+    var sec: arr[u8, 192] = tables::xxh3_default_secret();
+    if (n <= 240) { return xxh3_128_short_or_mid_a192(data, n, [bor]sec, 0); };
+    var acc: arr[int, 8] = xxh3_hash_long_acc_a192(data, [bor]sec);
+    return xxh3_128_finalize_long_a192([bor]acc, [bor]sec, n);
+};
+
+fun[exp] xxh3_128_str(text: str): Hash128 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return xxh3_128([bor]raw);
 };
 
 fun[exp] xxh3_128_seeded(data[bor]: vec[u8], seed: int): Hash128 = {
     var n: int = .len(data);
     if (n <= 240) {
-        var def: vec[u8] = xxh3_default_secret_vec();
-        return xxh3_128_short_or_mid(data, n, [bor]def, seed);
+        var def: arr[u8, 192] = tables::xxh3_default_secret();
+        return xxh3_128_short_or_mid_a192(data, n, [bor]def, seed);
     };
-    var sec: vec[u8] = xxh3_derive_secret(seed);
-    var acc: arr[int, 8] = xxh3_hash_long_acc(data, [bor]sec);
-    return xxh3_128_finalize_long([bor]acc, [bor]sec, n);
+    var sec: arr[u8, 192] = xxh3_derive_secret_arr(seed);
+    var acc: arr[int, 8] = xxh3_hash_long_acc_a192(data, [bor]sec);
+    return xxh3_128_finalize_long_a192([bor]acc, [bor]sec, n);
 };
 
 fun[exp] xxh3_128_with_secret(data[bor]: vec[u8], secret[bor]: vec[u8]): Hash128 / HashError = {
@@ -1041,8 +1367,26 @@ fun[exp] xxh3_64_new(): Xxh3_64 = {
     return { core = xxh3_core_new(0, false, xxh3_default_secret_vec()) };
 };
 
+fun copy_secret_checked(secret[bor]: vec[u8]): vec[u8] / HashError = {
+    var slen: int = .len(secret);
+    if (slen < XXH3_SECRET_MIN) { report HashError::InvalidKeyLength(slen); };
+    var[mut] out: vec[u8] = {};
+    out.reserve(slen);
+    var[mut] i: int = 0;
+    while (i < slen) {
+        out.push(secret[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
 fun[exp] xxh3_64_new_seeded(seed: int): Xxh3_64 = {
     return { core = xxh3_core_new(seed, seed != 0, xxh3_derive_secret(seed)) };
+};
+
+fun[exp] xxh3_64_new_with_secret(secret[bor]: vec[u8]): Xxh3_64 / HashError = {
+    var sc: vec[u8] = copy_secret_checked(secret) || report;
+    return { core = xxh3_core_new(0, false, sc) };
 };
 
 pro[exp] xxh3_64_update_slice(h[mut, bor]: Xxh3_64, data[bor]: vec[u8], start: int, len: int): non = {
@@ -1068,9 +1412,9 @@ fun[exp] xxh3_64_finalize(h[bor]: Xxh3_64): int = {
         return xxh3_merge_accs([bor]acc, [bor]h.core.secret, 11, .wrapping_mul(tlen, xxh_p64_1()));
     };
     if (h.core.use_seed) {
-        var def: vec[u8] = xxh3_default_secret_vec();
+        var def: arr[u8, 192] = tables::xxh3_default_secret();
         var s: int = h.core.seed;
-        return xxh3_64_short_or_mid([bor]h.core.buf, tlen, [bor]def, s);
+        return xxh3_64_short_or_mid_a192([bor]h.core.buf, tlen, [bor]def, s);
     };
     return xxh3_64_short_or_mid([bor]h.core.buf, tlen, [bor]h.core.secret, 0);
 };
@@ -1100,6 +1444,11 @@ fun[exp] xxh3_128_new_seeded(seed: int): Xxh3_128 = {
     return { core = xxh3_core_new(seed, seed != 0, xxh3_derive_secret(seed)) };
 };
 
+fun[exp] xxh3_128_new_with_secret(secret[bor]: vec[u8]): Xxh3_128 / HashError = {
+    var sc: vec[u8] = copy_secret_checked(secret) || report;
+    return { core = xxh3_core_new(0, false, sc) };
+};
+
 pro[exp] xxh3_128_update_slice(h[mut, bor]: Xxh3_128, data[bor]: vec[u8], start: int, len: int): non = {
     xxh3_core_update_slice([mut, bor]h.core, data, start, len);
     return;
@@ -1123,9 +1472,9 @@ fun[exp] xxh3_128_finalize(h[bor]: Xxh3_128): Hash128 = {
         return xxh3_128_finalize_long([bor]acc, [bor]h.core.secret, tlen);
     };
     if (h.core.use_seed) {
-        var def: vec[u8] = xxh3_default_secret_vec();
+        var def: arr[u8, 192] = tables::xxh3_default_secret();
         var s: int = h.core.seed;
-        return xxh3_128_short_or_mid([bor]h.core.buf, tlen, [bor]def, s);
+        return xxh3_128_short_or_mid_a192([bor]h.core.buf, tlen, [bor]def, s);
     };
     return xxh3_128_short_or_mid([bor]h.core.buf, tlen, [bor]h.core.secret, 0);
 };

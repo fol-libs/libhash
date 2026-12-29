@@ -1,4 +1,5 @@
 // Legacy compatibility hashers: SHA-1 (FIPS 180-4) and MD5 (RFC 1321).
+// WARNING: SHA-1 and MD5 are collision-broken; use only for legacy protocol/format compatibility.
 
 fun sha1_iv(): arr[int, 5] = {
     return { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 };

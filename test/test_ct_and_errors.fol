@@ -52,6 +52,17 @@ pro[] test_bits_and_endian(): int = {
     var b128: int = libhash::bits::u64_pair(0xFEDCBA98, 0x76543210);
     var p_ab: libhash::Hash128 = libhash::umul128(a128, b128);
     bad = bad + expect_true("umul128 cross check", p_ab.to_hex() == "0121fa00ad77d7422236d88fe5618cf0");
+    var le128: arr[u8, 16] = p_ab.to_le_bytes();
+    var be128: arr[u8, 16] = p_ab.to_be_bytes();
+    var d16_128: libhash::Digest16 = p_ab.to_digest16();
+    bad = bad + expect_true("Hash128 to_le_bytes, to_be_bytes, to_digest16, and hash128_eq",
+        libhash::hash128_eq([bor]p_ab, [bor]p_ab)
+        and not libhash::hash128_eq([bor]p_ab, [bor]p_max)
+        and d16_128.to_hex() == p_ab.to_hex()
+        and libhash::bits::from_u8(be128[0]) == 0x01
+        and libhash::bits::from_u8(be128[15]) == 0xf0
+        and libhash::bits::from_u8(le128[0]) == 0xf0
+        and libhash::bits::from_u8(le128[15]) == 0x01);
 
     // Endian push/read/write round-trips.
     var[mut] eb: vec[u8] = {};

@@ -1,4 +1,4 @@
-// Reflected CRC-32 and CRC-64 polynomials and slicing-by-8 8x256 lookup table builders.
+// Reflected CRC-32 and CRC-64 polynomials, stack byte LUTs, and slicing-by-8 LUT builders.
 
 con[exp] CRC32_POLY_IEEE: int = 0xEDB88320;
 con[exp] CRC32_POLY_CASTAGNOLI: int = 0x82F63B78;
@@ -12,6 +12,69 @@ fun[exp] crc64_poly_iso(): int = {
     return bits::u64_pair(0xD8000000, 0x00000000);
 };
 
+fun zero_lut256(): arr[int, 256] = {
+    return {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+};
+
+// Zero-allocation stack 256-entry byte lookup tables for short one-shot CRCs.
+fun[exp] build_crc32_byte_lut(poly: int): arr[int, 256] = {
+    var[mut] lut: arr[int, 256] = zero_lut256();
+    var[mut] i: int = 0;
+    while (i < 256) {
+        var[mut] c: int = i;
+        var[mut] b: int = 0;
+        while (b < 8) {
+            if (.bit_and(c, 1) != 0) {
+                c = .bit_xor(.ushr(c, 1), poly);
+            } else {
+                c = .ushr(c, 1);
+            };
+            b = b + 1;
+        };
+        lut[i] = bits::mask32(c);
+        i = i + 1;
+    };
+    return lut;
+};
+
+fun[exp] build_crc64_byte_lut(poly: int): arr[int, 256] = {
+    var[mut] lut: arr[int, 256] = zero_lut256();
+    var[mut] i: int = 0;
+    while (i < 256) {
+        var[mut] c: int = i;
+        var[mut] b: int = 0;
+        while (b < 8) {
+            if (.bit_and(c, 1) != 0) {
+                c = .bit_xor(.ushr(c, 1), poly);
+            } else {
+                c = .ushr(c, 1);
+            };
+            b = b + 1;
+        };
+        lut[i] = c;
+        i = i + 1;
+    };
+    return lut;
+};
+
+// Slicing-by-8 8x256 lookup tables for streaming and large buffers.
 fun[exp] build_crc32_s8_lut(poly: int): vec[int] = {
     var[mut] lut: vec[int] = {};
     lut.reserve(2048);

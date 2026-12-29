@@ -417,7 +417,39 @@ fun[exp] digest64_from_hex(hex: str): Digest64 / HashError = {
     return digest64_from_bytes([bor]bs) || report;
 };
 
-// Hash128 formatting helpers.
+// Hash128 formatting, byte-order conversion, and equality helpers.
 fun[exp] (Hash128)to_hex(): str = {
     return bits::u64_to_hex(self.hi) + bits::u64_to_hex(self.lo);
+};
+
+fun[exp] (Hash128)to_le_bytes(): arr[u8, 16] = {
+    var[mut] out: arr[u8, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var s: int = i * 8;
+        out[i] = bits::to_u8(.ushr(self.lo, s));
+        out[8 + i] = bits::to_u8(.ushr(self.hi, s));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] (Hash128)to_be_bytes(): arr[u8, 16] = {
+    var[mut] out: arr[u8, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var s: int = (7 - i) * 8;
+        out[i] = bits::to_u8(.ushr(self.hi, s));
+        out[8 + i] = bits::to_u8(.ushr(self.lo, s));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] (Hash128)to_digest16(): Digest16 = {
+    return { bytes = self.to_be_bytes() };
+};
+
+fun[exp] hash128_eq(a[bor]: Hash128, b[bor]: Hash128): bol = {
+    return a.lo == b.lo and a.hi == b.hi;
 };

@@ -7,6 +7,7 @@ typ[exp] AnyHasher: ent = {
     con Sha256: Sha256;
     con Sha384: Sha384;
     con Sha512: Sha512;
+    con Sha512_224: Sha512_224;
     con Sha512_256: Sha512_256;
     con Sha3_224: Sha3_224;
     con Sha3_256: Sha3_256;
@@ -24,6 +25,7 @@ fun[exp] any_hasher_new(alg: HashAlg): AnyHasher = {
         is(HashAlg::Sha256) { return AnyHasher::Sha256(sha256_new()); }
         is(HashAlg::Sha384) { return AnyHasher::Sha384(sha384_new()); }
         is(HashAlg::Sha512) { return AnyHasher::Sha512(sha512_new()); }
+        is(HashAlg::Sha512_224) { return AnyHasher::Sha512_224(sha512_224_new()); }
         is(HashAlg::Sha512_256) { return AnyHasher::Sha512_256(sha512_256_new()); }
         is(HashAlg::Sha3_224) { return AnyHasher::Sha3_224(sha3_224_new()); }
         is(HashAlg::Sha3_256) { return AnyHasher::Sha3_256(sha3_256_new()); }
@@ -42,6 +44,7 @@ fun[exp] any_hasher_alg(h[bor]: AnyHasher): HashAlg = {
         is(AnyHasher::Sha256(_x)) { return HashAlg::Sha256; }
         is(AnyHasher::Sha384(_x)) { return HashAlg::Sha384; }
         is(AnyHasher::Sha512(_x)) { return HashAlg::Sha512; }
+        is(AnyHasher::Sha512_224(_x)) { return HashAlg::Sha512_224; }
         is(AnyHasher::Sha512_256(_x)) { return HashAlg::Sha512_256; }
         is(AnyHasher::Sha3_224(_x)) { return HashAlg::Sha3_224; }
         is(AnyHasher::Sha3_256(_x)) { return HashAlg::Sha3_256; }
@@ -75,6 +78,11 @@ pro[exp] any_hasher_update_slice(h[mut, bor]: AnyHasher, data[bor]: vec[u8], sta
             var[mut] x: Sha512 = inner;
             sha512_update_slice([mut, bor]x, data, start, len);
             h = AnyHasher::Sha512(x);
+        }
+        is(AnyHasher::Sha512_224(inner)) {
+            var[mut] x: Sha512_224 = inner;
+            sha512_224_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha512_224(x);
         }
         is(AnyHasher::Sha512_256(inner)) {
             var[mut] x: Sha512_256 = inner;
@@ -142,6 +150,7 @@ fun[exp] any_hasher_finalize(h[bor]: AnyHasher): vec[u8] = {
         is(AnyHasher::Sha256(x)) { return sha256_finalize([bor]x).to_vec(); }
         is(AnyHasher::Sha384(x)) { return sha384_finalize([bor]x).to_vec(); }
         is(AnyHasher::Sha512(x)) { return sha512_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha512_224(x)) { return sha512_224_finalize([bor]x).to_vec(); }
         is(AnyHasher::Sha512_256(x)) { return sha512_256_finalize([bor]x).to_vec(); }
         is(AnyHasher::Sha3_224(x)) { return sha3_224_finalize([bor]x).to_vec(); }
         is(AnyHasher::Sha3_256(x)) { return sha3_256_finalize([bor]x).to_vec(); }
@@ -170,6 +179,7 @@ fun[exp] any_hasher_clone(h[bor]: AnyHasher): AnyHasher = {
         is(AnyHasher::Sha256(x)) { return AnyHasher::Sha256(sha256_clone([bor]x)); }
         is(AnyHasher::Sha384(x)) { return AnyHasher::Sha384(sha384_clone([bor]x)); }
         is(AnyHasher::Sha512(x)) { return AnyHasher::Sha512(sha512_clone([bor]x)); }
+        is(AnyHasher::Sha512_224(x)) { return AnyHasher::Sha512_224(sha512_224_clone([bor]x)); }
         is(AnyHasher::Sha512_256(x)) { return AnyHasher::Sha512_256(sha512_256_clone([bor]x)); }
         is(AnyHasher::Sha3_224(x)) { return AnyHasher::Sha3_224(sha3_224_clone([bor]x)); }
         is(AnyHasher::Sha3_256(x)) { return AnyHasher::Sha3_256(sha3_256_clone([bor]x)); }
@@ -198,6 +208,9 @@ pro[exp] any_hasher_zeroize(h[mut, bor]: AnyHasher): non = {
         }
         is(AnyHasher::Sha512(_x)) {
             h = AnyHasher::Sha512({ state = z8, buf = zero_buf128(), buf_len = 0, total_lo = 0, total_hi = 0 });
+        }
+        is(AnyHasher::Sha512_224(_x)) {
+            h = AnyHasher::Sha512_224({ state = z8, buf = zero_buf128(), buf_len = 0, total_lo = 0, total_hi = 0 });
         }
         is(AnyHasher::Sha512_256(_x)) {
             h = AnyHasher::Sha512_256({ state = z8, buf = zero_buf128(), buf_len = 0, total_lo = 0, total_hi = 0 });
@@ -483,6 +496,10 @@ fun any_hasher_feed(h_in: AnyHasher, data[bor]: vec[u8]): AnyHasher = {
         is(AnyHasher::Sha512(x)) {
             return AnyHasher::Sha512(sha512_feed_core(x.state, x.buf, x.buf_len, x.total_lo, x.total_hi, data));
         }
+        is(AnyHasher::Sha512_224(x)) {
+            var r: Sha512 = sha512_feed_core(x.state, x.buf, x.buf_len, x.total_lo, x.total_hi, data);
+            return AnyHasher::Sha512_224({ state = r.state, buf = r.buf, buf_len = r.buf_len, total_lo = r.total_lo, total_hi = r.total_hi });
+        }
         is(AnyHasher::Sha512_256(x)) {
             var r: Sha512 = sha512_feed_core(x.state, x.buf, x.buf_len, x.total_lo, x.total_hi, data);
             return AnyHasher::Sha512_256({ state = r.state, buf = r.buf, buf_len = r.buf_len, total_lo = r.total_lo, total_hi = r.total_hi });
@@ -549,6 +566,15 @@ fun any_hasher_from_block(alg: HashAlg, blk[bor]: vec[u8]): AnyHasher = {
         is(HashAlg::Sha512) {
             return AnyHasher::Sha512({
                 state = sha512_compress_vec(sha512_iv(), blk, 0),
+                buf = zero_buf128(),
+                buf_len = 0,
+                total_lo = 128,
+                total_hi = 0,
+            });
+        }
+        is(HashAlg::Sha512_224) {
+            return AnyHasher::Sha512_224({
+                state = sha512_compress_vec(sha512_224_iv(), blk, 0),
                 buf = zero_buf128(),
                 buf_len = 0,
                 total_lo = 128,
@@ -669,6 +695,12 @@ fun any_hasher_finish_short(base[bor]: AnyHasher, tail[bor]: vec[u8]): vec[u8] =
             while (i < n) { buf[i] = tail[i]; i = i + 1; };
             return words64_to_digest64(sha512_finalize_words(x.state, buf, n, x.total_lo + n, x.total_hi)).to_vec();
         }
+        is(AnyHasher::Sha512_224(x)) {
+            var[mut] buf: arr[u8, 128] = zero_buf128();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return words64_to_digest28(sha512_finalize_words(x.state, buf, n, x.total_lo + n, x.total_hi)).to_vec();
+        }
         is(AnyHasher::Sha512_256(x)) {
             var[mut] buf: arr[u8, 128] = zero_buf128();
             var[mut] i: int = 0;
@@ -749,6 +781,7 @@ fun[exp] hash_bytes(alg: HashAlg, data[bor]: vec[u8]): vec[u8] = {
         is(HashAlg::Sha256) { return sha256(data).to_vec(); }
         is(HashAlg::Sha384) { return sha384(data).to_vec(); }
         is(HashAlg::Sha512) { return sha512(data).to_vec(); }
+        is(HashAlg::Sha512_224) { return sha512_224(data).to_vec(); }
         is(HashAlg::Sha512_256) { return sha512_256(data).to_vec(); }
         is(HashAlg::Sha3_224) { return sha3_224(data).to_vec(); }
         is(HashAlg::Sha3_256) { return sha3_256(data).to_vec(); }
@@ -795,16 +828,64 @@ pro[exp] hash_file_hex(alg: HashAlg, path: str): str / HashError = {
 };
 
 pro[exp] sha256_file(path: str): Digest32 / HashError = {
-    var d: vec[u8] = hash_file(HashAlg::Sha256, path) || report;
-    return digest32_from_bytes([bor]d) || report;
+    if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
+    var fh: int = std::fs::open_read(path);
+    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var[mut] h: Sha256 = sha256_new();
+    while (true) {
+        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
+        if (.len(chunk) == 0) {
+            if (.os_error_kind() != 0) {
+                var why: str = std::os::error();
+                var _c: int = std::fs::close(fh);
+                report HashError::IoError(why);
+            };
+            break;
+        };
+        sha256_update([mut, bor]h, [bor]chunk);
+    };
+    var _c: int = std::fs::close(fh);
+    return sha256_finalize([bor]h);
 };
 
 pro[exp] sha512_file(path: str): Digest64 / HashError = {
-    var d: vec[u8] = hash_file(HashAlg::Sha512, path) || report;
-    return digest64_from_bytes([bor]d) || report;
+    if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
+    var fh: int = std::fs::open_read(path);
+    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var[mut] h: Sha512 = sha512_new();
+    while (true) {
+        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
+        if (.len(chunk) == 0) {
+            if (.os_error_kind() != 0) {
+                var why: str = std::os::error();
+                var _c: int = std::fs::close(fh);
+                report HashError::IoError(why);
+            };
+            break;
+        };
+        sha512_update([mut, bor]h, [bor]chunk);
+    };
+    var _c: int = std::fs::close(fh);
+    return sha512_finalize([bor]h);
 };
 
 pro[exp] blake3_file(path: str): Digest32 / HashError = {
-    var d: vec[u8] = hash_file(HashAlg::Blake3, path) || report;
-    return digest32_from_bytes([bor]d) || report;
+    if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
+    var fh: int = std::fs::open_read(path);
+    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var[mut] h: Blake3 = blake3_new();
+    while (true) {
+        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
+        if (.len(chunk) == 0) {
+            if (.os_error_kind() != 0) {
+                var why: str = std::os::error();
+                var _c: int = std::fs::close(fh);
+                report HashError::IoError(why);
+            };
+            break;
+        };
+        blake3_update([mut, bor]h, [bor]chunk);
+    };
+    var _c: int = std::fs::close(fh);
+    return blake3_finalize([bor]h);
 };

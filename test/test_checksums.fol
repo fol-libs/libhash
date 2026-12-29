@@ -73,13 +73,86 @@ pro[] test_crc32_and_crc64(): int = {
     var full_ieee: int = libhash::crc32_ieee([bor]buf);
     var full_c: int = libhash::crc32_castagnoli([bor]buf);
     var full_k: int = libhash::crc32_koopman([bor]buf);
+    var[mut] comb32_ok: bol = true;
+    var cb32_0: int = libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]p0), full_ieee, 1031) || on(_e) { comb32_ok = false; 0 };
+    var cb32_1: int = libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, full_ieee, libhash::crc32_ieee([bor]p0), 0) || on(_e) { comb32_ok = false; 0 };
+    var cb32_2: int = libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]p1), libhash::crc32_ieee([bor]p2), 1030) || on(_e) { comb32_ok = false; 0 };
+    var cb32_3: int = libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]pa), libhash::crc32_ieee([bor]pb), 714) || on(_e) { comb32_ok = false; 0 };
+    var cb32_c: int = libhash::crc32_combine(libhash::ChecksumAlg::Crc32Castagnoli, libhash::crc32_castagnoli([bor]pa), libhash::crc32_castagnoli([bor]pb), 714) || on(_e) { comb32_ok = false; 0 };
+    var cb32_k: int = libhash::crc32_combine(libhash::ChecksumAlg::Crc32Koopman, libhash::crc32_koopman([bor]pa), libhash::crc32_koopman([bor]pb), 714) || on(_e) { comb32_ok = false; 0 };
     bad = bad + expect_true("crc32_combine IEEE/C/K across splits (0, 1, 317)",
-        libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]p0), full_ieee, 1031) == full_ieee
-        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, full_ieee, libhash::crc32_ieee([bor]p0), 0) == full_ieee
-        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]p1), libhash::crc32_ieee([bor]p2), 1030) == full_ieee
-        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]pa), libhash::crc32_ieee([bor]pb), 714) == full_ieee
-        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Castagnoli, libhash::crc32_castagnoli([bor]pa), libhash::crc32_castagnoli([bor]pb), 714) == full_c
-        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Koopman, libhash::crc32_koopman([bor]pa), libhash::crc32_koopman([bor]pb), 714) == full_k);
+        comb32_ok
+        and cb32_0 == full_ieee
+        and cb32_1 == full_ieee
+        and cb32_2 == full_ieee
+        and cb32_3 == full_ieee
+        and cb32_c == full_c
+        and cb32_k == full_k);
+
+    // crc64_combine associativity across ECMA-182 and ISO 3309.
+    var full_ecma: int = libhash::crc64_ecma([bor]buf);
+    var full_iso: int = libhash::crc64_iso([bor]buf);
+    var[mut] comb64_ok: bol = true;
+    var cb64_0: int = libhash::crc64_combine(libhash::ChecksumAlg::Crc64Ecma, libhash::crc64_ecma([bor]p0), full_ecma, 1031) || on(_e) { comb64_ok = false; 0 };
+    var cb64_1: int = libhash::crc64_combine(libhash::ChecksumAlg::Crc64Ecma, full_ecma, libhash::crc64_ecma([bor]p0), 0) || on(_e) { comb64_ok = false; 0 };
+    var cb64_2: int = libhash::crc64_combine(libhash::ChecksumAlg::Crc64Ecma, libhash::crc64_ecma([bor]p1), libhash::crc64_ecma([bor]p2), 1030) || on(_e) { comb64_ok = false; 0 };
+    var cb64_e: int = libhash::crc64_combine(libhash::ChecksumAlg::Crc64Ecma, libhash::crc64_ecma([bor]pa), libhash::crc64_ecma([bor]pb), 714) || on(_e) { comb64_ok = false; 0 };
+    var cb64_i: int = libhash::crc64_combine(libhash::ChecksumAlg::Crc64Iso, libhash::crc64_iso([bor]pa), libhash::crc64_iso([bor]pb), 714) || on(_e) { comb64_ok = false; 0 };
+    bad = bad + expect_true("crc64_combine ECMA & ISO across splits (0, 1, 317)",
+        comb64_ok
+        and cb64_0 == full_ecma
+        and cb64_1 == full_ecma
+        and cb64_2 == full_ecma
+        and cb64_e == full_ecma
+        and cb64_i == full_iso);
+
+    // Zero-alloc short (<256B) vs slicing-by-8 (>=256B) one-shot parity around 256B boundary.
+    var b255: vec[u8] = slice_vec_u8([bor]buf, 0, 255);
+    var b256: vec[u8] = slice_vec_u8([bor]buf, 0, 256);
+    var[mut] c32_s: libhash::Crc32 = libhash::crc32_ieee_new();
+    libhash::crc32_update([mut, bor]c32_s, [bor]b255);
+    var s255_32: int = libhash::crc32_finalize([bor]c32_s);
+    libhash::crc32_update_slice([mut, bor]c32_s, [bor]b256, 255, 1);
+    var s256_32: int = libhash::crc32_finalize([bor]c32_s);
+    var[mut] c64_s: libhash::Crc64 = libhash::crc64_iso_new();
+    libhash::crc64_update([mut, bor]c64_s, [bor]b255);
+    var s255_64: int = libhash::crc64_finalize([bor]c64_s);
+    libhash::crc64_update_slice([mut, bor]c64_s, [bor]b256, 255, 1);
+    var s256_64: int = libhash::crc64_finalize([bor]c64_s);
+    bad = bad + expect_true("crc32/crc64 short stack-LUT vs slicing-by-8 parity at 255/256B",
+        libhash::crc32_ieee([bor]b255) == s255_32
+        and libhash::crc32_ieee([bor]b256) == s256_32
+        and libhash::crc64_iso([bor]b255) == s255_64
+        and libhash::crc64_iso([bor]b256) == s256_64);
+
+    // Checked ChecksumAlg rejects mismatched variants with UnsupportedAlgorithm.
+    var[mut] err_c32_new: bol = false;
+    var _e1: libhash::Crc32 = libhash::crc32_new(libhash::ChecksumAlg::Crc64Ecma) || on(e) {
+        when(e) { is(libhash::HashError::UnsupportedAlgorithm(_s)) { err_c32_new = true; } * {} };
+        libhash::crc32_ieee_new()
+    };
+    var[mut] err_c32_comb: bol = false;
+    var _e2: int = libhash::crc32_combine(libhash::ChecksumAlg::Adler32, 0, 0, 5) || on(e) {
+        when(e) { is(libhash::HashError::UnsupportedAlgorithm(_s)) { err_c32_comb = true; } * {} };
+        0
+    };
+    var[mut] err_c32_file: bol = false;
+    var _e3: int = libhash::crc32_file_alg(libhash::ChecksumAlg::Crc64Iso, "/tmp/no-such") || on(e) {
+        when(e) { is(libhash::HashError::UnsupportedAlgorithm(_s)) { err_c32_file = true; } * {} };
+        0
+    };
+    var[mut] err_c64_new: bol = false;
+    var _e4: libhash::Crc64 = libhash::crc64_new(libhash::ChecksumAlg::Crc32Ieee) || on(e) {
+        when(e) { is(libhash::HashError::UnsupportedAlgorithm(_s)) { err_c64_new = true; } * {} };
+        libhash::crc64_ecma_new()
+    };
+    var[mut] err_c64_comb: bol = false;
+    var _e5: int = libhash::crc64_combine(libhash::ChecksumAlg::Crc32Castagnoli, 0, 0, 5) || on(e) {
+        when(e) { is(libhash::HashError::UnsupportedAlgorithm(_s)) { err_c64_comb = true; } * {} };
+        0
+    };
+    bad = bad + expect_true("checked ChecksumAlg rejects mismatched variants",
+        err_c32_new and err_c32_comb and err_c32_file and err_c64_new and err_c64_comb);
 
     // Streaming crc32_file test (> 64 KiB) and missing file IoError.
     var tmp_path: str = .temp_file_in("/tmp", "libhash-crc-");

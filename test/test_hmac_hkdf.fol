@@ -287,6 +287,25 @@ pro[] test_any_hasher_and_file_streaming(): int = {
     };
     bad = bad + expect_true("sha256_file missing path reports IoError", io_err_ok);
 
+    // Sticky-errno EOF safety: valid empty and non-empty files right after an IoError.
+    var empty_path: str = .temp_file_in("/tmp", "libhash-empty-");
+    var empty_b: vec[u8] = {};
+    var _we: int = .write_bytes(empty_path, [bor]empty_b);
+    var[mut] after_err_ok: bol = true;
+    var fe256: libhash::Digest32 = libhash::sha256_file(empty_path) || on(_e) { after_err_ok = false; libhash::digest32_zero() };
+    var fe512: libhash::Digest64 = libhash::sha512_file(empty_path) || on(_e) { after_err_ok = false; libhash::digest64_zero() };
+    var feb3: libhash::Digest32 = libhash::blake3_file(empty_path) || on(_e) { after_err_ok = false; libhash::digest32_zero() };
+    var feh: str = libhash::hash_file_hex(libhash::HashAlg::Sha256, empty_path) || on(_e) { after_err_ok = false; "" };
+    var fecrc: int = libhash::crc32_file(empty_path) || on(_e) { after_err_ok = false; 1 };
+    var _rme: int = .remove_file(empty_path);
+    bad = bad + expect_true("empty file hashing succeeds right after IoError",
+        after_err_ok
+        and fe256.to_hex() == libhash::sha256_hex("")
+        and fe512.to_hex() == libhash::sha512_hex("")
+        and feb3.to_hex() == libhash::blake3_hex("")
+        and feh == libhash::sha256_hex("")
+        and fecrc == 0);
+
     return bad;
 };
 

@@ -189,6 +189,16 @@ fun[exp] siphash24(k0: int, k1: int, data[bor]: vec[u8]): int = {
     return siphash_oneshot(k0, k1, data, 2, 4);
 };
 
+fun[exp] siphash24_str(k0: int, k1: int, text: str): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return siphash24(k0, k1, [bor]raw);
+};
+
 fun[exp] siphash13(k0: int, k1: int, data[bor]: vec[u8]): int = {
     return siphash_oneshot(k0, k1, data, 1, 3);
+};
+
+fun[exp] siphash13_str(k0: int, k1: int, text: str): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return siphash13(k0, k1, [bor]raw);
 };

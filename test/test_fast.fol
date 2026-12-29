@@ -132,6 +132,64 @@ pro[] test_xxhash_vectors(): int = {
         and w64 == libhash::xxh3_64([bor]buf)
         and w128.to_hex() == libhash::xxh3_128([bor]buf).to_hex());
 
+    // Streaming custom-secret XXH3 constructors across short (<=240B) and long (>240B) inputs.
+    var[mut] err_ns64: bol = false;
+    var _ns64: libhash::Xxh3_64 = libhash::xxh3_64_new_with_secret([bor]short_sec) || on(e) {
+        when(e) { is(libhash::HashError::InvalidKeyLength(n)) { err_ns64 = (n == 135); } * {} };
+        libhash::xxh3_64_new()
+    };
+    var[mut] err_ns128: bol = false;
+    var _ns128: libhash::Xxh3_128 = libhash::xxh3_128_new_with_secret([bor]short_sec) || on(e) {
+        when(e) { is(libhash::HashError::InvalidKeyLength(n)) { err_ns128 = (n == 135); } * {} };
+        libhash::xxh3_128_new()
+    };
+    var sec_lens: arr[int, 3] = { 136, 137, 192 };
+    var[mut] csec_ok: bol = true;
+    var[mut] si: int = 0;
+    while (si < 3) {
+        var csec: vec[u8] = make_xxh_sanity_buf(sec_lens[si]);
+        var short_in: vec[u8] = make_xxh_sanity_buf(137);
+        var long_in: vec[u8] = make_xxh_sanity_buf(2240);
+        var[mut] hs64: libhash::Xxh3_64 = libhash::xxh3_64_new_with_secret([bor]csec) || on(_e) { csec_ok = false; libhash::xxh3_64_new() };
+        var[mut] hs128: libhash::Xxh3_128 = libhash::xxh3_128_new_with_secret([bor]csec) || on(_e) { csec_ok = false; libhash::xxh3_128_new() };
+        libhash::xxh3_64_update_slice([mut, bor]hs64, [bor]short_in, 0, 53);
+        libhash::xxh3_64_update_slice([mut, bor]hs64, [bor]short_in, 53, 84);
+        libhash::xxh3_128_update_slice([mut, bor]hs128, [bor]short_in, 0, 53);
+        libhash::xxh3_128_update_slice([mut, bor]hs128, [bor]short_in, 53, 84);
+        var ref_s64: int = libhash::xxh3_64_with_secret([bor]short_in, [bor]csec) || on(_e) { csec_ok = false; 0 };
+        var ref_s128: libhash::Hash128 = libhash::xxh3_128_with_secret([bor]short_in, [bor]csec) || on(_e) { csec_ok = false; z128 };
+        if (libhash::xxh3_64_finalize([bor]hs64) != ref_s64) { csec_ok = false; };
+        if (not libhash::hash128_eq([bor]libhash::xxh3_128_finalize([bor]hs128), [bor]ref_s128)) { csec_ok = false; };
+        libhash::xxh3_64_reset([mut, bor]hs64);
+        libhash::xxh3_128_reset([mut, bor]hs128);
+        var[mut] off: int = 0;
+        while (off < 2240) {
+            libhash::xxh3_64_update_slice([mut, bor]hs64, [bor]long_in, off, 193);
+            libhash::xxh3_128_update_slice([mut, bor]hs128, [bor]long_in, off, 193);
+            off = off + 193;
+        };
+        var ref_l64: int = libhash::xxh3_64_with_secret([bor]long_in, [bor]csec) || on(_e) { csec_ok = false; 0 };
+        var ref_l128: libhash::Hash128 = libhash::xxh3_128_with_secret([bor]long_in, [bor]csec) || on(_e) { csec_ok = false; z128 };
+        if (libhash::xxh3_64_finalize([bor]hs64) != ref_l64) { csec_ok = false; };
+        if (not libhash::hash128_eq([bor]libhash::xxh3_128_finalize([bor]hs128), [bor]ref_l128)) { csec_ok = false; };
+        si = si + 1;
+    };
+    bad = bad + expect_true("xxh3_64/128_new_with_secret streaming parity (136/137/192B secrets, short+long)",
+        err_ns64 and err_ns128 and csec_ok);
+
+    // P3 *_str convenience wrappers for xxHash, SipHash, and MurmurHash3.
+    var s_txt: str = "libhash-fast-str";
+    var s_raw: vec[u8] = .str_bytes(s_txt);
+    bad = bad + expect_true("xxHash/SipHash/Murmur3 *_str wrappers match byte APIs",
+        libhash::xxh32_str(s_txt, 42) == libhash::xxh32([bor]s_raw, 42)
+        and libhash::xxh64_str(s_txt, 42) == libhash::xxh64([bor]s_raw, 42)
+        and libhash::xxh3_64_str(s_txt) == libhash::xxh3_64([bor]s_raw)
+        and libhash::hash128_eq([bor]libhash::xxh3_128_str(s_txt), [bor]libhash::xxh3_128([bor]s_raw))
+        and libhash::siphash24_str(1, 2, s_txt) == libhash::siphash24(1, 2, [bor]s_raw)
+        and libhash::siphash13_str(1, 2, s_txt) == libhash::siphash13(1, 2, [bor]s_raw)
+        and libhash::murmur3_32_str(s_txt, 7) == libhash::murmur3_32([bor]s_raw, 7)
+        and libhash::hash128_eq([bor]libhash::murmur3_128_str(s_txt, 7), [bor]libhash::murmur3_128([bor]s_raw, 7)));
+
     return bad;
 };
 
