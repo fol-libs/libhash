@@ -1,0 +1,844 @@
+// Keccak-f[1600] sponge, SHA3-224/256/384/512, Keccak-256, and SHAKE128/256 XOFs.
+
+fun zero_lanes25(): arr[int, 25] = {
+    return {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+};
+
+fun zero_buf168(): arr[u8, 168] = {
+    return {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+};
+
+// 24-round Keccak-f[1600] permutation over 5x5 64-bit lanes.
+fun keccak_f1600(st_in: arr[int, 25]): arr[int, 25] = {
+    var rc: arr[int, 24] = tables::keccak_rc();
+    var rho: arr[int, 24] = tables::keccak_rho();
+    var pi: arr[int, 24] = tables::keccak_pi();
+    var[mut] a: arr[int, 25] = st_in;
+    var[mut] c: arr[int, 5] = { 0, 0, 0, 0, 0 };
+    var[mut] row: arr[int, 5] = { 0, 0, 0, 0, 0 };
+    var[mut] round: int = 0;
+    while (round < 24) {
+        var[mut] x: int = 0;
+        while (x < 5) {
+            c[x] = .bit_xor(.bit_xor(.bit_xor(a[x], a[x + 5]), .bit_xor(a[x + 10], a[x + 15])), a[x + 20]);
+            x = x + 1;
+        };
+        x = 0;
+        while (x < 5) {
+            var d: int = .bit_xor(c[(x + 4) % 5], bits::rotl64(c[(x + 1) % 5], 1));
+            a[x] = .bit_xor(a[x], d);
+            a[x + 5] = .bit_xor(a[x + 5], d);
+            a[x + 10] = .bit_xor(a[x + 10], d);
+            a[x + 15] = .bit_xor(a[x + 15], d);
+            a[x + 20] = .bit_xor(a[x + 20], d);
+            x = x + 1;
+        };
+        var[mut] cur: int = a[1];
+        var[mut] i: int = 0;
+        while (i < 24) {
+            var j: int = pi[i];
+            var next: int = a[j];
+            a[j] = bits::rotl64(cur, rho[i]);
+            cur = next;
+            i = i + 1;
+        };
+        var[mut] y: int = 0;
+        while (y < 25) {
+            row[0] = a[y];
+            row[1] = a[y + 1];
+            row[2] = a[y + 2];
+            row[3] = a[y + 3];
+            row[4] = a[y + 4];
+            a[y] = .bit_xor(row[0], .bit_and(.bit_not(row[1]), row[2]));
+            a[y + 1] = .bit_xor(row[1], .bit_and(.bit_not(row[2]), row[3]));
+            a[y + 2] = .bit_xor(row[2], .bit_and(.bit_not(row[3]), row[4]));
+            a[y + 3] = .bit_xor(row[3], .bit_and(.bit_not(row[4]), row[0]));
+            a[y + 4] = .bit_xor(row[4], .bit_and(.bit_not(row[0]), row[1]));
+            y = y + 5;
+        };
+        a[0] = .bit_xor(a[0], rc[round]);
+        round = round + 1;
+    };
+    return a;
+};
+
+fun keccak_absorb_buf(st_in: arr[int, 25], buf[bor]: arr[u8, 168], rate: int): arr[int, 25] = {
+    var[mut] st: arr[int, 25] = st_in;
+    var lanes: int = rate / 8;
+    var[mut] i: int = 0;
+    while (i < lanes) {
+        var o: int = i * 8;
+        var w: int = bits::read_le64_bytes(
+            buf[o], buf[o + 1], buf[o + 2], buf[o + 3],
+            buf[o + 4], buf[o + 5], buf[o + 6], buf[o + 7],
+        );
+        st[i] = .bit_xor(st[i], w);
+        i = i + 1;
+    };
+    return keccak_f1600(st);
+};
+
+fun keccak_absorb_vec(st_in: arr[int, 25], data[bor]: vec[u8], off: int, rate: int): arr[int, 25] = {
+    var[mut] st: arr[int, 25] = st_in;
+    var lanes: int = rate / 8;
+    var[mut] i: int = 0;
+    while (i < lanes) {
+        st[i] = .bit_xor(st[i], bits::read_le64(data, off + (i * 8)));
+        i = i + 1;
+    };
+    return keccak_f1600(st);
+};
+
+fun keccak_pad_finalize(
+    st_in: arr[int, 25],
+    buf_in: arr[u8, 168],
+    pos: int,
+    rate: int,
+    pad_byte: int,
+): arr[int, 25] = {
+    var[mut] buf: arr[u8, 168] = buf_in;
+    var[mut] i: int = pos;
+    while (i < rate) {
+        buf[i] = 0;
+        i = i + 1;
+    };
+    buf[pos] = bits::to_u8(pad_byte);
+    var last: int = bits::from_u8(buf[rate - 1]);
+    buf[rate - 1] = bits::to_u8(.bit_xor(last, 0x80));
+    return keccak_absorb_buf(st_in, [bor]buf, rate);
+};
+
+fun keccak_oneshot_state(data[bor]: vec[u8], rate: int, pad_byte: int): arr[int, 25] = {
+    var n: int = .len(data);
+    var[mut] st: arr[int, 25] = zero_lanes25();
+    var[mut] off: int = 0;
+    while (off + rate <= n) {
+        st = keccak_absorb_vec(st, data, off, rate);
+        off = off + rate;
+    };
+    var[mut] buf: arr[u8, 168] = zero_buf168();
+    var[mut] pos: int = 0;
+    while (off < n) {
+        buf[pos] = data[off];
+        pos = pos + 1;
+        off = off + 1;
+    };
+    return keccak_pad_finalize(st, buf, pos, rate, pad_byte);
+};
+
+fun keccak_state_byte(st[bor]: arr[int, 25], idx: int): u8 = {
+    var lane: int = .ushr(idx, 3);
+    var shift: int = .shl(.bit_and(idx, 7), 3);
+    return bits::to_u8(.ushr(st[lane], shift));
+};
+
+fun keccak_to_digest28(st: arr[int, 25]): Digest28 = {
+    var[mut] out: arr[u8, 28] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 28) {
+        out[i] = keccak_state_byte([bor]st, i);
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun keccak_to_digest32(st: arr[int, 25]): Digest32 = {
+    var[mut] out: arr[u8, 32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 32) {
+        out[i] = keccak_state_byte([bor]st, i);
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun keccak_to_digest48(st: arr[int, 25]): Digest48 = {
+    var[mut] out: arr[u8, 48] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 48) {
+        out[i] = keccak_state_byte([bor]st, i);
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun keccak_to_digest64(st: arr[int, 25]): Digest64 = {
+    var[mut] out: arr[u8, 64] = zero_buf64();
+    var[mut] i: int = 0;
+    while (i < 64) {
+        out[i] = keccak_state_byte([bor]st, i);
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+// SHA3-224 (rate 144, pad 0x06).
+typ[exp] Sha3_224()(Hasher): rec = {
+    state: arr[int, 25],
+    buf: arr[u8, 168],
+    pos: int,
+};
+
+fun[exp] sha3_224_new(): Sha3_224 = {
+    return { state = zero_lanes25(), buf = zero_buf168(), pos = 0 };
+};
+
+pro[exp] sha3_224_update_slice(h[mut, bor]: Sha3_224, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    if (h.pos > 0) {
+        while (off < end and h.pos < 144) {
+            h.buf[h.pos] = data[off];
+            h.pos = h.pos + 1;
+            off = off + 1;
+        };
+        if (h.pos == 144) {
+            var st_cur: arr[int, 25] = h.state;
+            h.state = keccak_absorb_buf(st_cur, [bor]h.buf, 144);
+            h.pos = 0;
+        };
+    };
+    while (off + 144 <= end) {
+        h.state = keccak_absorb_vec(h.state, data, off, 144);
+        off = off + 144;
+    };
+    while (off < end) {
+        h.buf[h.pos] = data[off];
+        h.pos = h.pos + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha3_224_update(h[mut, bor]: Sha3_224, data[bor]: vec[u8]): non = {
+    sha3_224_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha3_224_update_str(h[mut, bor]: Sha3_224, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha3_224_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha3_224_finalize(h[bor]: Sha3_224): Digest28 = {
+    return keccak_to_digest28(keccak_pad_finalize(h.state, h.buf, h.pos, 144, 0x06));
+};
+
+pro[exp] sha3_224_reset(h[mut, bor]: Sha3_224): non = {
+    h.state = zero_lanes25();
+    h.buf = zero_buf168();
+    h.pos = 0;
+    return;
+};
+
+fun[exp] sha3_224_clone(h[bor]: Sha3_224): Sha3_224 = {
+    return { state = h.state, buf = h.buf, pos = h.pos };
+};
+
+fun[exp] (Sha3_224)output_size(): int = { return 28; };
+fun[exp] (Sha3_224)block_size(): int = { return 144; };
+fun[exp] (Sha3_224)finalize_vec(): vec[u8] = { return sha3_224_finalize([bor]self).to_vec(); };
+fun[exp] (Sha3_224)finalize_hex(): str = { return sha3_224_finalize([bor]self).to_hex(); };
+
+fun[exp] sha3_224(data[bor]: vec[u8]): Digest28 = {
+    return keccak_to_digest28(keccak_oneshot_state(data, 144, 0x06));
+};
+
+fun[exp] sha3_224_str(text: str): Digest28 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha3_224([bor]raw);
+};
+
+fun[exp] sha3_224_hex(text: str): str = { return sha3_224_str(text).to_hex(); };
+fun[exp] sha3_224_bytes_hex(data[bor]: vec[u8]): str = { return sha3_224(data).to_hex(); };
+
+// SHA3-256 (rate 136, pad 0x06).
+typ[exp] Sha3_256()(Hasher): rec = {
+    state: arr[int, 25],
+    buf: arr[u8, 168],
+    pos: int,
+};
+
+fun[exp] sha3_256_new(): Sha3_256 = {
+    return { state = zero_lanes25(), buf = zero_buf168(), pos = 0 };
+};
+
+pro[exp] sha3_256_update_slice(h[mut, bor]: Sha3_256, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    if (h.pos > 0) {
+        while (off < end and h.pos < 136) {
+            h.buf[h.pos] = data[off];
+            h.pos = h.pos + 1;
+            off = off + 1;
+        };
+        if (h.pos == 136) {
+            var st_cur: arr[int, 25] = h.state;
+            h.state = keccak_absorb_buf(st_cur, [bor]h.buf, 136);
+            h.pos = 0;
+        };
+    };
+    while (off + 136 <= end) {
+        h.state = keccak_absorb_vec(h.state, data, off, 136);
+        off = off + 136;
+    };
+    while (off < end) {
+        h.buf[h.pos] = data[off];
+        h.pos = h.pos + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha3_256_update(h[mut, bor]: Sha3_256, data[bor]: vec[u8]): non = {
+    sha3_256_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha3_256_update_str(h[mut, bor]: Sha3_256, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha3_256_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha3_256_finalize(h[bor]: Sha3_256): Digest32 = {
+    return keccak_to_digest32(keccak_pad_finalize(h.state, h.buf, h.pos, 136, 0x06));
+};
+
+pro[exp] sha3_256_reset(h[mut, bor]: Sha3_256): non = {
+    h.state = zero_lanes25();
+    h.buf = zero_buf168();
+    h.pos = 0;
+    return;
+};
+
+fun[exp] sha3_256_clone(h[bor]: Sha3_256): Sha3_256 = {
+    return { state = h.state, buf = h.buf, pos = h.pos };
+};
+
+fun[exp] (Sha3_256)output_size(): int = { return 32; };
+fun[exp] (Sha3_256)block_size(): int = { return 136; };
+fun[exp] (Sha3_256)finalize_vec(): vec[u8] = { return sha3_256_finalize([bor]self).to_vec(); };
+fun[exp] (Sha3_256)finalize_hex(): str = { return sha3_256_finalize([bor]self).to_hex(); };
+
+fun[exp] sha3_256(data[bor]: vec[u8]): Digest32 = {
+    return keccak_to_digest32(keccak_oneshot_state(data, 136, 0x06));
+};
+
+fun[exp] sha3_256_str(text: str): Digest32 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha3_256([bor]raw);
+};
+
+fun[exp] sha3_256_hex(text: str): str = { return sha3_256_str(text).to_hex(); };
+fun[exp] sha3_256_bytes_hex(data[bor]: vec[u8]): str = { return sha3_256(data).to_hex(); };
+
+// SHA3-384 (rate 104, pad 0x06).
+typ[exp] Sha3_384()(Hasher): rec = {
+    state: arr[int, 25],
+    buf: arr[u8, 168],
+    pos: int,
+};
+
+fun[exp] sha3_384_new(): Sha3_384 = {
+    return { state = zero_lanes25(), buf = zero_buf168(), pos = 0 };
+};
+
+pro[exp] sha3_384_update_slice(h[mut, bor]: Sha3_384, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    if (h.pos > 0) {
+        while (off < end and h.pos < 104) {
+            h.buf[h.pos] = data[off];
+            h.pos = h.pos + 1;
+            off = off + 1;
+        };
+        if (h.pos == 104) {
+            var st_cur: arr[int, 25] = h.state;
+            h.state = keccak_absorb_buf(st_cur, [bor]h.buf, 104);
+            h.pos = 0;
+        };
+    };
+    while (off + 104 <= end) {
+        h.state = keccak_absorb_vec(h.state, data, off, 104);
+        off = off + 104;
+    };
+    while (off < end) {
+        h.buf[h.pos] = data[off];
+        h.pos = h.pos + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha3_384_update(h[mut, bor]: Sha3_384, data[bor]: vec[u8]): non = {
+    sha3_384_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha3_384_update_str(h[mut, bor]: Sha3_384, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha3_384_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha3_384_finalize(h[bor]: Sha3_384): Digest48 = {
+    return keccak_to_digest48(keccak_pad_finalize(h.state, h.buf, h.pos, 104, 0x06));
+};
+
+pro[exp] sha3_384_reset(h[mut, bor]: Sha3_384): non = {
+    h.state = zero_lanes25();
+    h.buf = zero_buf168();
+    h.pos = 0;
+    return;
+};
+
+fun[exp] sha3_384_clone(h[bor]: Sha3_384): Sha3_384 = {
+    return { state = h.state, buf = h.buf, pos = h.pos };
+};
+
+fun[exp] (Sha3_384)output_size(): int = { return 48; };
+fun[exp] (Sha3_384)block_size(): int = { return 104; };
+fun[exp] (Sha3_384)finalize_vec(): vec[u8] = { return sha3_384_finalize([bor]self).to_vec(); };
+fun[exp] (Sha3_384)finalize_hex(): str = { return sha3_384_finalize([bor]self).to_hex(); };
+
+fun[exp] sha3_384(data[bor]: vec[u8]): Digest48 = {
+    return keccak_to_digest48(keccak_oneshot_state(data, 104, 0x06));
+};
+
+fun[exp] sha3_384_str(text: str): Digest48 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha3_384([bor]raw);
+};
+
+fun[exp] sha3_384_hex(text: str): str = { return sha3_384_str(text).to_hex(); };
+fun[exp] sha3_384_bytes_hex(data[bor]: vec[u8]): str = { return sha3_384(data).to_hex(); };
+
+// SHA3-512 (rate 72, pad 0x06).
+typ[exp] Sha3_512()(Hasher): rec = {
+    state: arr[int, 25],
+    buf: arr[u8, 168],
+    pos: int,
+};
+
+fun[exp] sha3_512_new(): Sha3_512 = {
+    return { state = zero_lanes25(), buf = zero_buf168(), pos = 0 };
+};
+
+pro[exp] sha3_512_update_slice(h[mut, bor]: Sha3_512, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    if (h.pos > 0) {
+        while (off < end and h.pos < 72) {
+            h.buf[h.pos] = data[off];
+            h.pos = h.pos + 1;
+            off = off + 1;
+        };
+        if (h.pos == 72) {
+            var st_cur: arr[int, 25] = h.state;
+            h.state = keccak_absorb_buf(st_cur, [bor]h.buf, 72);
+            h.pos = 0;
+        };
+    };
+    while (off + 72 <= end) {
+        h.state = keccak_absorb_vec(h.state, data, off, 72);
+        off = off + 72;
+    };
+    while (off < end) {
+        h.buf[h.pos] = data[off];
+        h.pos = h.pos + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha3_512_update(h[mut, bor]: Sha3_512, data[bor]: vec[u8]): non = {
+    sha3_512_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha3_512_update_str(h[mut, bor]: Sha3_512, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha3_512_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha3_512_finalize(h[bor]: Sha3_512): Digest64 = {
+    return keccak_to_digest64(keccak_pad_finalize(h.state, h.buf, h.pos, 72, 0x06));
+};
+
+pro[exp] sha3_512_reset(h[mut, bor]: Sha3_512): non = {
+    h.state = zero_lanes25();
+    h.buf = zero_buf168();
+    h.pos = 0;
+    return;
+};
+
+fun[exp] sha3_512_clone(h[bor]: Sha3_512): Sha3_512 = {
+    return { state = h.state, buf = h.buf, pos = h.pos };
+};
+
+fun[exp] (Sha3_512)output_size(): int = { return 64; };
+fun[exp] (Sha3_512)block_size(): int = { return 72; };
+fun[exp] (Sha3_512)finalize_vec(): vec[u8] = { return sha3_512_finalize([bor]self).to_vec(); };
+fun[exp] (Sha3_512)finalize_hex(): str = { return sha3_512_finalize([bor]self).to_hex(); };
+
+fun[exp] sha3_512(data[bor]: vec[u8]): Digest64 = {
+    return keccak_to_digest64(keccak_oneshot_state(data, 72, 0x06));
+};
+
+fun[exp] sha3_512_str(text: str): Digest64 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha3_512([bor]raw);
+};
+
+fun[exp] sha3_512_hex(text: str): str = { return sha3_512_str(text).to_hex(); };
+fun[exp] sha3_512_bytes_hex(data[bor]: vec[u8]): str = { return sha3_512(data).to_hex(); };
+
+// Keccak-256 (rate 136, pre-NIST pad 0x01).
+typ[exp] Keccak256()(Hasher): rec = {
+    state: arr[int, 25],
+    buf: arr[u8, 168],
+    pos: int,
+};
+
+fun[exp] keccak256_new(): Keccak256 = {
+    return { state = zero_lanes25(), buf = zero_buf168(), pos = 0 };
+};
+
+pro[exp] keccak256_update_slice(h[mut, bor]: Keccak256, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    if (h.pos > 0) {
+        while (off < end and h.pos < 136) {
+            h.buf[h.pos] = data[off];
+            h.pos = h.pos + 1;
+            off = off + 1;
+        };
+        if (h.pos == 136) {
+            var st_cur: arr[int, 25] = h.state;
+            h.state = keccak_absorb_buf(st_cur, [bor]h.buf, 136);
+            h.pos = 0;
+        };
+    };
+    while (off + 136 <= end) {
+        h.state = keccak_absorb_vec(h.state, data, off, 136);
+        off = off + 136;
+    };
+    while (off < end) {
+        h.buf[h.pos] = data[off];
+        h.pos = h.pos + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] keccak256_update(h[mut, bor]: Keccak256, data[bor]: vec[u8]): non = {
+    keccak256_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] keccak256_update_str(h[mut, bor]: Keccak256, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    keccak256_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] keccak256_finalize(h[bor]: Keccak256): Digest32 = {
+    return keccak_to_digest32(keccak_pad_finalize(h.state, h.buf, h.pos, 136, 0x01));
+};
+
+pro[exp] keccak256_reset(h[mut, bor]: Keccak256): non = {
+    h.state = zero_lanes25();
+    h.buf = zero_buf168();
+    h.pos = 0;
+    return;
+};
+
+fun[exp] keccak256_clone(h[bor]: Keccak256): Keccak256 = {
+    return { state = h.state, buf = h.buf, pos = h.pos };
+};
+
+fun[exp] (Keccak256)output_size(): int = { return 32; };
+fun[exp] (Keccak256)block_size(): int = { return 136; };
+fun[exp] (Keccak256)finalize_vec(): vec[u8] = { return keccak256_finalize([bor]self).to_vec(); };
+fun[exp] (Keccak256)finalize_hex(): str = { return keccak256_finalize([bor]self).to_hex(); };
+
+fun[exp] keccak256(data[bor]: vec[u8]): Digest32 = {
+    return keccak_to_digest32(keccak_oneshot_state(data, 136, 0x01));
+};
+
+fun[exp] keccak256_str(text: str): Digest32 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return keccak256([bor]raw);
+};
+
+fun[exp] keccak256_hex(text: str): str = { return keccak256_str(text).to_hex(); };
+fun[exp] keccak256_bytes_hex(data[bor]: vec[u8]): str = { return keccak256(data).to_hex(); };
+
+// SHAKE128 XOF (rate 168, pad 0x1F).
+typ[exp] Shake128: rec = {
+    state: arr[int, 25],
+    buf: arr[u8, 168],
+    pos: int,
+    squeezing: bol,
+};
+
+fun[exp] shake128_new(): Shake128 = {
+    return { state = zero_lanes25(), buf = zero_buf168(), pos = 0, squeezing = false };
+};
+
+pro[exp] shake128_update_slice(h[mut, bor]: Shake128, data[bor]: vec[u8], start: int, len: int): non = {
+    if (h.squeezing) { return; };
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    if (h.pos > 0) {
+        while (off < end and h.pos < 168) {
+            h.buf[h.pos] = data[off];
+            h.pos = h.pos + 1;
+            off = off + 1;
+        };
+        if (h.pos == 168) {
+            var st_cur: arr[int, 25] = h.state;
+            h.state = keccak_absorb_buf(st_cur, [bor]h.buf, 168);
+            h.pos = 0;
+        };
+    };
+    while (off + 168 <= end) {
+        h.state = keccak_absorb_vec(h.state, data, off, 168);
+        off = off + 168;
+    };
+    while (off < end) {
+        h.buf[h.pos] = data[off];
+        h.pos = h.pos + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] shake128_update(h[mut, bor]: Shake128, data[bor]: vec[u8]): non = {
+    shake128_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] shake128_update_str(h[mut, bor]: Shake128, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    shake128_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+pro[exp] shake128_squeeze(h[mut, bor]: Shake128, out[mut, bor]: vec[u8], count: int): non = {
+    if (count <= 0) { return; };
+    if (not h.squeezing) {
+        h.state = keccak_pad_finalize(h.state, h.buf, h.pos, 168, 0x1F);
+        h.pos = 0;
+        h.squeezing = true;
+    };
+    out.reserve(.len(out) + count);
+    var[mut] rem: int = count;
+    while (rem > 0) {
+        if (h.pos == 168) {
+            h.state = keccak_f1600(h.state);
+            h.pos = 0;
+        };
+        out.push(keccak_state_byte([bor]h.state, h.pos));
+        h.pos = h.pos + 1;
+        rem = rem - 1;
+    };
+    return;
+};
+
+pro[exp] shake128_reset(h[mut, bor]: Shake128): non = {
+    h.state = zero_lanes25();
+    h.buf = zero_buf168();
+    h.pos = 0;
+    h.squeezing = false;
+    return;
+};
+
+fun[exp] shake128_clone(h[bor]: Shake128): Shake128 = {
+    return { state = h.state, buf = h.buf, pos = h.pos, squeezing = h.squeezing };
+};
+
+fun[exp] shake128(data[bor]: vec[u8], out_len: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (out_len <= 0) { return out; };
+    out.reserve(out_len);
+    var[mut] st: arr[int, 25] = keccak_oneshot_state(data, 168, 0x1F);
+    var[mut] pos: int = 0;
+    var[mut] rem: int = out_len;
+    while (rem > 0) {
+        if (pos == 168) {
+            st = keccak_f1600(st);
+            pos = 0;
+        };
+        out.push(keccak_state_byte([bor]st, pos));
+        pos = pos + 1;
+        rem = rem - 1;
+    };
+    return out;
+};
+
+fun[exp] shake128_hex(text: str, out_len: int): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    var res: vec[u8] = shake128([bor]raw, out_len);
+    return hex_encode_bytes([bor]res);
+};
+
+// SHAKE256 XOF (rate 136, pad 0x1F).
+typ[exp] Shake256: rec = {
+    state: arr[int, 25],
+    buf: arr[u8, 168],
+    pos: int,
+    squeezing: bol,
+};
+
+fun[exp] shake256_new(): Shake256 = {
+    return { state = zero_lanes25(), buf = zero_buf168(), pos = 0, squeezing = false };
+};
+
+pro[exp] shake256_update_slice(h[mut, bor]: Shake256, data[bor]: vec[u8], start: int, len: int): non = {
+    if (h.squeezing) { return; };
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    if (h.pos > 0) {
+        while (off < end and h.pos < 136) {
+            h.buf[h.pos] = data[off];
+            h.pos = h.pos + 1;
+            off = off + 1;
+        };
+        if (h.pos == 136) {
+            var st_cur: arr[int, 25] = h.state;
+            h.state = keccak_absorb_buf(st_cur, [bor]h.buf, 136);
+            h.pos = 0;
+        };
+    };
+    while (off + 136 <= end) {
+        h.state = keccak_absorb_vec(h.state, data, off, 136);
+        off = off + 136;
+    };
+    while (off < end) {
+        h.buf[h.pos] = data[off];
+        h.pos = h.pos + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] shake256_update(h[mut, bor]: Shake256, data[bor]: vec[u8]): non = {
+    shake256_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] shake256_update_str(h[mut, bor]: Shake256, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    shake256_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+pro[exp] shake256_squeeze(h[mut, bor]: Shake256, out[mut, bor]: vec[u8], count: int): non = {
+    if (count <= 0) { return; };
+    if (not h.squeezing) {
+        h.state = keccak_pad_finalize(h.state, h.buf, h.pos, 136, 0x1F);
+        h.pos = 0;
+        h.squeezing = true;
+    };
+    out.reserve(.len(out) + count);
+    var[mut] rem: int = count;
+    while (rem > 0) {
+        if (h.pos == 136) {
+            h.state = keccak_f1600(h.state);
+            h.pos = 0;
+        };
+        out.push(keccak_state_byte([bor]h.state, h.pos));
+        h.pos = h.pos + 1;
+        rem = rem - 1;
+    };
+    return;
+};
+
+pro[exp] shake256_reset(h[mut, bor]: Shake256): non = {
+    h.state = zero_lanes25();
+    h.buf = zero_buf168();
+    h.pos = 0;
+    h.squeezing = false;
+    return;
+};
+
+fun[exp] shake256_clone(h[bor]: Shake256): Shake256 = {
+    return { state = h.state, buf = h.buf, pos = h.pos, squeezing = h.squeezing };
+};
+
+fun[exp] shake256(data[bor]: vec[u8], out_len: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (out_len <= 0) { return out; };
+    out.reserve(out_len);
+    var[mut] st: arr[int, 25] = keccak_oneshot_state(data, 136, 0x1F);
+    var[mut] pos: int = 0;
+    var[mut] rem: int = out_len;
+    while (rem > 0) {
+        if (pos == 136) {
+            st = keccak_f1600(st);
+            pos = 0;
+        };
+        out.push(keccak_state_byte([bor]st, pos));
+        pos = pos + 1;
+        rem = rem - 1;
+    };
+    return out;
+};
+
+fun[exp] shake256_hex(text: str, out_len: int): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    var res: vec[u8] = shake256([bor]raw, out_len);
+    return hex_encode_bytes([bor]res);
+};
