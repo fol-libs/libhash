@@ -25,11 +25,23 @@ fun[exp] hex_nibble_byte(n: int, upper: bol): u8 = {
     return to_u8(hex_nibble_lower(d));
 };
 
-// Branchless lowercase hex nibble for constant-time byte-to-ASCII conversion.
+// Branchless lowercase hex nibble and hex ASCII decoder for constant-time routines.
 fun[exp] hex_nibble_lower_ct(n: int): u8 = {
     var d: int = .bit_and(n, 15);
     var mask: int = .shr(9 - d, 63);
     return to_u8(48 + d + .bit_and(mask, 39));
+};
+
+fun[exp] hex_nibble_value_ct(b: int): int = {
+    var m_dig: int = .bit_and(.shr(47 - b, 63), .shr(b - 58, 63));
+    var m_lo: int = .bit_and(.shr(96 - b, 63), .shr(b - 103, 63));
+    var m_up: int = .bit_and(.shr(64 - b, 63), .shr(b - 71, 63));
+    var valid: int = .bit_or(.bit_or(m_dig, m_lo), m_up);
+    var val: int = .bit_or(
+        .bit_or(.bit_and(m_dig, b - 48), .bit_and(m_lo, b - 87)),
+        .bit_and(m_up, b - 55),
+    );
+    return .bit_or(.bit_and(valid, val), .bit_not(valid));
 };
 
 fun[exp] encode_hex_ct(bytes[bor]: vec[u8]): str = {
@@ -43,7 +55,13 @@ fun[exp] encode_hex_ct(bytes[bor]: vec[u8]): str = {
         out.push(hex_nibble_lower_ct(.bit_and(v, 15)));
         i = i + 1;
     };
-    return .str_from_bytes(out);
+    var res: str = .str_from_bytes(out);
+    var[mut] z: int = 0;
+    while (z < n * 2) {
+        out[z] = 0;
+        z = z + 1;
+    };
+    return res;
 };
 
 fun[exp] hex_nibble_value(b: int): int = {

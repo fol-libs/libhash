@@ -68,13 +68,12 @@ fun[exp] xxh32_new(seed_in: int): Xxh32 = {
 
 pro[exp] xxh32_update_slice(h[mut, bor]: Xxh32, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] count: int = len;
+    if (count > avail) { count = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
-    var count: int = end - off;
-    if (count <= 0) { return; };
+    var end: int = off + count;
     h.total_len = .wrapping_add(h.total_len, count);
     if (h.total_len >= 16) { h.large_len = true; };
     if (h.buf_len > 0) {
@@ -256,13 +255,12 @@ fun[exp] xxh64_new(seed: int): Xxh64 = {
 
 pro[exp] xxh64_update_slice(h[mut, bor]: Xxh64, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] count: int = len;
+    if (count > avail) { count = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
-    var count: int = end - off;
-    if (count <= 0) { return; };
+    var end: int = off + count;
     h.total_len = .wrapping_add(h.total_len, count);
     if (h.total_len >= 32) { h.large_len = true; };
     if (h.buf_len > 0) {
@@ -918,13 +916,12 @@ fun xxh3_consume_stripes(
 
 pro xxh3_core_update_slice(c[mut, bor]: Xxh3Core, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] count: int = len;
+    if (count > avail) { count = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
-    var count: int = end - off;
-    if (count <= 0) { return; };
+    var end: int = off + count;
     c.total_len = .wrapping_add(c.total_len, count);
     if (count <= (256 - c.buf_len)) {
         var[mut] i: int = 0;

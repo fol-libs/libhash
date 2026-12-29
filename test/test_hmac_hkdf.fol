@@ -208,6 +208,37 @@ pro[] test_rfc5869_and_quic_hkdf(): int = {
     bad = bad + expect_true("hkdf error paths (OutputTooLong, neg len, label/context bounds)",
         err_too_long and err_neg and err_lbl_out and err_ctx_len);
 
+    // hmac_verify_bytes, hmac_verify_md5, hmac_zeroize, and direct-write hkdf_expand_into.
+    var hkey: vec[u8] = .str_bytes("Jefe");
+    var hmsg: vec[u8] = .str_bytes("what do ya want for nothing?");
+    var tag_md5: libhash::Digest16 = libhash::hmac_md5([bor]hkey, [bor]hmsg);
+    var bad_md5: libhash::Digest16 = libhash::digest16_from_hex("750c783e6ab0b503eaa86e310a5db739") || on(_e) { libhash::digest16_zero() };
+    var tag_b: vec[u8] = libhash::hmac_bytes(libhash::HashAlg::Sha256, [bor]hkey, [bor]hmsg);
+    var bad_b: vec[u8] = libhash::hmac_bytes(libhash::HashAlg::Sha256, [bor]hkey, [bor]hkey);
+    var[mut] hm_z: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha256, [bor]hkey);
+    libhash::hmac_update([mut, bor]hm_z, [bor]hmsg);
+    var pre_hex: str = libhash::hmac_finalize_hex([bor]hm_z);
+    libhash::hmac_zeroize([mut, bor]hm_z);
+    var post_hex: str = libhash::hmac_finalize_hex([bor]hm_z);
+    bad = bad + expect_true("hmac_verify_bytes, hmac_verify_md5, and hmac_zeroize",
+        libhash::hmac_verify_bytes(libhash::HashAlg::Sha256, [bor]hkey, [bor]hmsg, [bor]tag_b)
+        and not libhash::hmac_verify_bytes(libhash::HashAlg::Sha256, [bor]hkey, [bor]hmsg, [bor]bad_b)
+        and libhash::hmac_verify_md5([bor]hkey, [bor]hmsg, [bor]tag_md5)
+        and not libhash::hmac_verify_md5([bor]hkey, [bor]hmsg, [bor]bad_md5)
+        and pre_hex != post_hex);
+
+    var[mut] prefixed: vec[u8] = { 0xAA, 0xBB };
+    var prk_i: vec[u8] = libhash::hkdf_extract(libhash::HashAlg::Sha256, [bor]hkey, [bor]hmsg);
+    var[mut] pref_into_ok: bol = true;
+    libhash::hkdf_expand_into(libhash::HashAlg::Sha256, [bor]prk_i, [bor]hmsg, [mut, bor]prefixed, 42) || on(_e) { pref_into_ok = false; };
+    var exp_ref: vec[u8] = libhash::hkdf_expand(libhash::HashAlg::Sha256, [bor]prk_i, [bor]hmsg, 42) || on(_e) { empty };
+    bad = bad + expect_true("hkdf_expand_into appends directly after existing prefix",
+        pref_into_ok
+        and .len(prefixed) == 44
+        and libhash::bits::from_u8(prefixed[0]) == 0xAA
+        and libhash::bits::from_u8(prefixed[1]) == 0xBB
+        and libhash::hex_encode_bytes([bor]prefixed) == ("aabb" + libhash::hex_encode_bytes([bor]exp_ref)));
+
     return bad;
 };
 

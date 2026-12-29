@@ -15,6 +15,61 @@ fun[exp] hkdf_extract(alg: HashAlg, salt[bor]: vec[u8], ikm[bor]: vec[u8]): vec[
     return hmac_bytes(alg, salt, ikm);
 };
 
+// Direct-write zero-intermediate HKDF-Expand into caller buffer.
+pro[exp] hkdf_expand_into(
+    alg: HashAlg,
+    prk[bor]: vec[u8],
+    info[bor]: vec[u8],
+    out[mut, bor]: vec[u8],
+    out_len: int,
+): non / HashError = {
+    if (out_len < 0) { report HashError::InvalidLength(out_len); };
+    var max_len: int = hkdf_max_len(alg);
+    if (out_len > max_len) { report HashError::OutputTooLong(out_len); };
+    if (out_len == 0) { return; };
+    out.reserve(.len(out) + out_len);
+    var hlen: int = alg_output_size(alg);
+    var n_blocks: int = (out_len + hlen - 1) / hlen;
+    var[mut] kbuf: vec[u8] = hmac_key_block(alg, prk);
+    var[mut] ipad: vec[u8] = hmac_xor_block([bor]kbuf, 0x36);
+    var[mut] opad: vec[u8] = hmac_xor_block([bor]kbuf, 0x5C);
+    var[mut] inner_init: AnyHasher = any_hasher_from_block(alg, [bor]ipad);
+    var[mut] outer_init: AnyHasher = any_hasher_from_block(alg, [bor]opad);
+    zeroize_bytes([mut, bor]kbuf);
+    zeroize_bytes([mut, bor]ipad);
+    zeroize_bytes([mut, bor]opad);
+    var[mut] prev: vec[u8] = {};
+    var[mut] written: int = 0;
+    var[mut] ctr: int = 1;
+    while (ctr <= n_blocks) {
+        var[mut] h: AnyHasher = any_hasher_clone([bor]inner_init);
+        any_hasher_update([mut, bor]h, [bor]prev);
+        any_hasher_update([mut, bor]h, info);
+        var ctr_buf: vec[u8] = { bits::to_u8(ctr) };
+        any_hasher_update([mut, bor]h, [bor]ctr_buf);
+        var[mut] inner_dig: vec[u8] = any_hasher_finalize([bor]h);
+        any_hasher_zeroize([mut, bor]h);
+        var next_t: vec[u8] = any_hasher_finish_short([bor]outer_init, [bor]inner_dig);
+        zeroize_bytes([mut, bor]inner_dig);
+        var rem: int = out_len - written;
+        var[mut] take: int = .len(next_t);
+        if (rem < take) { take = rem; };
+        var[mut] i: int = 0;
+        while (i < take) {
+            out.push(next_t[i]);
+            i = i + 1;
+        };
+        written = written + take;
+        zeroize_bytes([mut, bor]prev);
+        prev = next_t;
+        ctr = ctr + 1;
+    };
+    zeroize_bytes([mut, bor]prev);
+    any_hasher_zeroize([mut, bor]inner_init);
+    any_hasher_zeroize([mut, bor]outer_init);
+    return;
+};
+
 fun[exp] hkdf_expand(
     alg: HashAlg,
     prk[bor]: vec[u8],
@@ -32,24 +87,28 @@ fun[exp] hkdf_expand(
     var[mut] kbuf: vec[u8] = hmac_key_block(alg, prk);
     var[mut] ipad: vec[u8] = hmac_xor_block([bor]kbuf, 0x36);
     var[mut] opad: vec[u8] = hmac_xor_block([bor]kbuf, 0x5C);
+    var inner_init: AnyHasher = any_hasher_from_block(alg, [bor]ipad);
     var outer_init: AnyHasher = any_hasher_from_block(alg, [bor]opad);
     var b: int = .len(kbuf);
-    var ilen: int = .len(info);
+    var[mut] z: int = 0;
+    while (z < b) {
+        kbuf[z] = 0;
+        ipad[z] = 0;
+        opad[z] = 0;
+        z = z + 1;
+    };
     var[mut] prev: vec[u8] = {};
     var[mut] ctr: int = 1;
     while (ctr <= n_blocks) {
-        var plen: int = .len(prev);
-        var[mut] msg: vec[u8] = {};
-        msg.reserve(b + plen + ilen + 1);
-        var[mut] i: int = 0;
-        while (i < b) { msg.push(ipad[i]); i = i + 1; };
-        i = 0;
-        while (i < plen) { msg.push(prev[i]); i = i + 1; };
-        i = 0;
-        while (i < ilen) { msg.push(info[i]); i = i + 1; };
-        msg.push(bits::to_u8(ctr));
-        var inner_dig: vec[u8] = hash_bytes(alg, [bor]msg);
+        var h0: AnyHasher = any_hasher_clone([bor]inner_init);
+        var h1: AnyHasher = any_hasher_feed(h0, [bor]prev);
+        var h2: AnyHasher = any_hasher_feed(h1, info);
+        var ctr_buf: vec[u8] = { bits::to_u8(ctr) };
+        var h3: AnyHasher = any_hasher_feed(h2, [bor]ctr_buf);
+        var[mut] inner_dig: vec[u8] = any_hasher_finalize([bor]h3);
         var next_t: vec[u8] = any_hasher_finish_short([bor]outer_init, [bor]inner_dig);
+        var[mut] i: int = 0;
+        while (i < .len(inner_dig)) { inner_dig[i] = 0; i = i + 1; };
         var rem: int = out_len - .len(okm);
         var[mut] take: int = .len(next_t);
         if (rem < take) { take = rem; };
@@ -59,41 +118,13 @@ fun[exp] hkdf_expand(
             i = i + 1;
         };
         i = 0;
-        while (i < plen) { prev[i] = 0; i = i + 1; };
-        i = 0;
-        while (i < b) { msg[i] = 0; i = i + 1; };
+        while (i < .len(prev)) { prev[i] = 0; i = i + 1; };
         prev = next_t;
         ctr = ctr + 1;
     };
-    var[mut] z: int = 0;
-    while (z < .len(prev)) { prev[z] = 0; z = z + 1; };
     z = 0;
-    while (z < b) {
-        kbuf[z] = 0;
-        ipad[z] = 0;
-        opad[z] = 0;
-        z = z + 1;
-    };
+    while (z < .len(prev)) { prev[z] = 0; z = z + 1; };
     return okm;
-};
-
-pro[exp] hkdf_expand_into(
-    alg: HashAlg,
-    prk[bor]: vec[u8],
-    info[bor]: vec[u8],
-    out[mut, bor]: vec[u8],
-    out_len: int,
-): non / HashError = {
-    var[mut] derived: vec[u8] = hkdf_expand(alg, prk, info, out_len) || report;
-    var n: int = .len(derived);
-    out.reserve(.len(out) + n);
-    var[mut] i: int = 0;
-    while (i < n) {
-        out.push(derived[i]);
-        i = i + 1;
-    };
-    zeroize_bytes([mut, bor]derived);
-    return;
 };
 
 fun[exp] hkdf_derive(
@@ -104,9 +135,17 @@ fun[exp] hkdf_derive(
     out_len: int,
 ): vec[u8] / HashError = {
     var[mut] prk: vec[u8] = hkdf_extract(alg, salt, ikm);
-    var okm: vec[u8] = hkdf_expand(alg, [bor]prk, info, out_len) || report;
+    var[mut] failed: bol = false;
+    var[mut] err_val: HashError = HashError::LimitExceeded;
+    var empty_okm: vec[u8] = {};
+    var okm: vec[u8] = hkdf_expand(alg, [bor]prk, info, out_len) || on(e) {
+        failed = true;
+        err_val = e;
+        empty_okm
+    };
     var[mut] i: int = 0;
     while (i < .len(prk)) { prk[i] = 0; i = i + 1; };
+    if (failed) { report err_val; };
     return okm;
 };
 

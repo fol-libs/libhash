@@ -226,16 +226,29 @@ pro[] test_ct_and_zeroize(): int = {
         ni = ni + 1;
     };
     bad = bad + expect_true("hex_nibble_lower_ct matches hex_nibble_lower for 0..15", nib_ok);
+    var[mut] val_ct_ok: bol = true;
+    var[mut] bv: int = 0;
+    while (bv < 256) {
+        if (libhash::bits::hex_nibble_value_ct(bv) != libhash::bits::hex_nibble_value(bv)) {
+            val_ct_ok = false;
+        };
+        bv = bv + 1;
+    };
+    bad = bad + expect_true("hex_nibble_value_ct matches hex_nibble_value for all 0..255", val_ct_ok);
     bad = bad + expect_true("ct_eq_bytes distinguishes non-UTF8 raw bytes",
         libhash::ct_eq_bytes([bor]raw_hi_a, [bor]raw_hi_a)
         and not libhash::ct_eq_bytes([bor]raw_hi_a, [bor]raw_hi_b));
     bad = bad + expect_true("ct_eq_bytes rejects length mismatch", not libhash::ct_eq_bytes([bor]v16, [bor]v20));
-    bad = bad + expect_true("ct_eq_hex case-insensitive and rejects invalid",
-        libhash::ct_eq_hex(d32.to_hex(), d32.to_hex_upper())
+    bad = bad + expect_true("ct_eq_hex valid, case-insensitive, odd/invalid/length mismatch",
+        libhash::ct_eq_hex("", "")
+        and libhash::ct_eq_hex(d32.to_hex(), d32.to_hex_upper())
         and not libhash::ct_eq_hex(d32.to_hex(), d32_l.to_hex())
-        and not libhash::ct_eq_hex("zz", "zz"));
+        and not libhash::ct_eq_hex("abc", "abc")
+        and not libhash::ct_eq_hex("00", "0000")
+        and not libhash::ct_eq_hex("zz", "zz")
+        and not libhash::ct_eq_hex("00gg", "00gg"));
 
-    // zeroize_bytes clears all bytes.
+    // zeroize_bytes and zeroize_digest16..64 clear all bytes.
     var[mut] secret: vec[u8] = make_seq_bytes(32);
     libhash::zeroize_bytes([mut, bor]secret);
     var[mut] all_zero: bol = .len(secret) == 32;
@@ -244,7 +257,68 @@ pro[] test_ct_and_zeroize(): int = {
         if (libhash::bits::from_u8(secret[zi]) != 0) { all_zero = false; };
         zi = zi + 1;
     };
-    bad = bad + expect_true("zeroize_bytes clears buffer", all_zero);
+    var[mut] z16: libhash::Digest16 = d16;
+    var[mut] z20: libhash::Digest20 = d20;
+    var[mut] z28: libhash::Digest28 = d28;
+    var[mut] z32: libhash::Digest32 = d32;
+    var[mut] z48: libhash::Digest48 = d48;
+    var[mut] z64: libhash::Digest64 = d64;
+    libhash::zeroize_digest16([mut, bor]z16);
+    libhash::zeroize_digest20([mut, bor]z20);
+    libhash::zeroize_digest28([mut, bor]z28);
+    libhash::zeroize_digest32([mut, bor]z32);
+    libhash::zeroize_digest48([mut, bor]z48);
+    libhash::zeroize_digest64([mut, bor]z64);
+    var zd16: libhash::Digest16 = libhash::digest16_zero();
+    var zd20: libhash::Digest20 = libhash::digest20_zero();
+    var zd28: libhash::Digest28 = libhash::digest28_zero();
+    var zd32: libhash::Digest32 = libhash::digest32_zero();
+    var zd48: libhash::Digest48 = libhash::digest48_zero();
+    var zd64: libhash::Digest64 = libhash::digest64_zero();
+    bad = bad + expect_true("zeroize_bytes and zeroize_digest16..64 clear state",
+        all_zero
+        and libhash::ct_eq_16([bor]z16, [bor]zd16)
+        and libhash::ct_eq_20([bor]z20, [bor]zd20)
+        and libhash::ct_eq_28([bor]z28, [bor]zd28)
+        and libhash::ct_eq_32([bor]z32, [bor]zd32)
+        and libhash::ct_eq_48([bor]z48, [bor]zd48)
+        and libhash::ct_eq_64([bor]z64, [bor]zd64));
+
+    // Overflow and negative-start safety across *_update_slice routines.
+    var max_i64: int = 9223372036854775807;
+    var sample: vec[u8] = .str_bytes("abcdef");
+    var[mut] h256: libhash::Sha256 = libhash::sha256_new();
+    libhash::sha256_update_slice([mut, bor]h256, [bor]sample, 0 - 5, 3);
+    libhash::sha256_update_slice([mut, bor]h256, [bor]sample, 0, 0);
+    libhash::sha256_update_slice([mut, bor]h256, [bor]sample, 6, 10);
+    libhash::sha256_update_slice([mut, bor]h256, [bor]sample, 3, max_i64);
+    var[mut] h3: libhash::Sha3_256 = libhash::sha3_256_new();
+    libhash::sha3_256_update_slice([mut, bor]h3, [bor]sample, 0 - 2, 4);
+    libhash::sha3_256_update_slice([mut, bor]h3, [bor]sample, 3, max_i64);
+    var[mut] hb3: libhash::Blake3 = libhash::blake3_new();
+    libhash::blake3_update_slice([mut, bor]hb3, [bor]sample, 0 - 1, 2);
+    libhash::blake3_update_slice([mut, bor]hb3, [bor]sample, 3, max_i64);
+    var[mut] hx3: libhash::Xxh3_64 = libhash::xxh3_64_new();
+    libhash::xxh3_64_update_slice([mut, bor]hx3, [bor]sample, 0 - 5, 3);
+    libhash::xxh3_64_update_slice([mut, bor]hx3, [bor]sample, 3, max_i64);
+    var[mut] hsip: libhash::SipHash = libhash::siphash24_new(1, 2);
+    libhash::siphash_update_slice([mut, bor]hsip, [bor]sample, 0 - 1, 3);
+    libhash::siphash_update_slice([mut, bor]hsip, [bor]sample, 3, max_i64);
+    var[mut] hcrc: libhash::Crc32 = libhash::crc32_ieee_new();
+    libhash::crc32_update_slice([mut, bor]hcrc, [bor]sample, 0 - 5, 3);
+    libhash::crc32_update_slice([mut, bor]hcrc, [bor]sample, 3, max_i64);
+    var[mut] hadl: libhash::Adler32 = libhash::adler32_new();
+    libhash::adler32_update_slice([mut, bor]hadl, [bor]sample, 0 - 5, 3);
+    libhash::adler32_update_slice([mut, bor]hadl, [bor]sample, 3, max_i64);
+    var def_raw: vec[u8] = .str_bytes("def");
+    bad = bad + expect_true("update_slice ignores negative start and clamps MAX_I64 without overflow",
+        h256.finalize_hex() == libhash::sha256_hex("def")
+        and h3.finalize_hex() == libhash::sha3_256_hex("def")
+        and hb3.finalize_hex() == libhash::blake3_hex("def")
+        and libhash::xxh3_64_finalize([bor]hx3) == libhash::xxh3_64([bor]def_raw)
+        and libhash::siphash_finalize([bor]hsip) == libhash::siphash24(1, 2, [bor]def_raw)
+        and libhash::crc32_finalize([bor]hcrc) == libhash::crc32_ieee_str("def")
+        and libhash::adler32_finalize([bor]hadl) == libhash::adler32_str("def"));
 
     return bad;
 };

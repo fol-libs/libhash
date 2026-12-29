@@ -205,11 +205,12 @@ fun[exp] sha3_224_new(): Sha3_224 = {
 
 pro[exp] sha3_224_update_slice(h[mut, bor]: Sha3_224, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     if (h.pos > 0) {
         while (off < end and h.pos < 144) {
             h.buf[h.pos] = data[off];
@@ -290,11 +291,12 @@ fun[exp] sha3_256_new(): Sha3_256 = {
 
 pro[exp] sha3_256_update_slice(h[mut, bor]: Sha3_256, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     if (h.pos > 0) {
         while (off < end and h.pos < 136) {
             h.buf[h.pos] = data[off];
@@ -375,11 +377,12 @@ fun[exp] sha3_384_new(): Sha3_384 = {
 
 pro[exp] sha3_384_update_slice(h[mut, bor]: Sha3_384, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     if (h.pos > 0) {
         while (off < end and h.pos < 104) {
             h.buf[h.pos] = data[off];
@@ -460,11 +463,12 @@ fun[exp] sha3_512_new(): Sha3_512 = {
 
 pro[exp] sha3_512_update_slice(h[mut, bor]: Sha3_512, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     if (h.pos > 0) {
         while (off < end and h.pos < 72) {
             h.buf[h.pos] = data[off];
@@ -545,11 +549,12 @@ fun[exp] keccak256_new(): Keccak256 = {
 
 pro[exp] keccak256_update_slice(h[mut, bor]: Keccak256, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     if (h.pos > 0) {
         while (off < end and h.pos < 136) {
             h.buf[h.pos] = data[off];
@@ -632,11 +637,12 @@ fun[exp] shake128_new(): Shake128 = {
 pro[exp] shake128_update_slice(h[mut, bor]: Shake128, data[bor]: vec[u8], start: int, len: int): non = {
     if (h.squeezing) { return; };
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     if (h.pos > 0) {
         while (off < end and h.pos < 168) {
             h.buf[h.pos] = data[off];
@@ -745,11 +751,12 @@ fun[exp] shake256_new(): Shake256 = {
 pro[exp] shake256_update_slice(h[mut, bor]: Shake256, data[bor]: vec[u8], start: int, len: int): non = {
     if (h.squeezing) { return; };
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     if (h.pos > 0) {
         while (off < end and h.pos < 136) {
             h.buf[h.pos] = data[off];

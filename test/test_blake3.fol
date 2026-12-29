@@ -152,9 +152,10 @@ pro[] test_blake3_xof_and_streaming(): int = {
     var[mut] bad: int = 0;
 
     // 131-byte official XOF outputs at lengths 0, 1024, 1025, 2049.
+    var empty_u8: vec[u8] = {};
     var h0: libhash::Blake3 = libhash::blake3_new();
     var[mut] x0: libhash::XofReader = libhash::blake3_finalize_xof([bor]h0);
-    var out0: vec[u8] = libhash::xof_read([mut, bor]x0, 131);
+    var out0: vec[u8] = libhash::xof_read([mut, bor]x0, 131) || on(_e) { empty_u8 };
     bad = bad + expect_true("blake3 XOF 131B len 0",
         libhash::hex_encode_bytes([bor]out0) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262e00f03e7b69af26b7faaf09fcd333050338ddfe085b8cc869ca98b206c08243a26f5487789e8f660afe6c99ef9e0c52b92e7393024a80459cf91f476f9ffdbda7001c22e159b402631f277ca96f2defdf1078282314e763699a31c5363165421cce14d");
 
@@ -162,28 +163,59 @@ pro[] test_blake3_xof_and_streaming(): int = {
     var[mut] h1025: libhash::Blake3 = libhash::blake3_new();
     libhash::blake3_update([mut, bor]h1025, [bor]inp1025);
     var[mut] x1025: libhash::XofReader = libhash::blake3_finalize_xof([bor]h1025);
-    var out1025: vec[u8] = libhash::xof_read([mut, bor]x1025, 131);
+    var out1025: vec[u8] = libhash::xof_read([mut, bor]x1025, 131) || on(_e) { empty_u8 };
     bad = bad + expect_true("blake3 XOF 131B len 1025",
         libhash::hex_encode_bytes([bor]out1025) == "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444f4c4a22b4b399155358a994e52bf255de60035742ec71bd08ac275a1b51cc6bfe332b0ef84b409108cda080e6269ed4b3e2c3f7d722aa4cdc98d16deb554e5627be8f955c98e1d5f9565a9194cad0c4285f93700062d9595adb992ae68ff12800ab67a");
 
     // XOF seek equivalence at {0, 1, 63, 64, 65, 100, 10000} vs sequential stream.
     var[mut] xseq: libhash::XofReader = libhash::blake3_finalize_xof([bor]h1025);
-    var full: vec[u8] = libhash::xof_read([mut, bor]xseq, 10064);
+    var full: vec[u8] = libhash::xof_read([mut, bor]xseq, 10064) || on(_e) { empty_u8 };
     var offsets: arr[int, 7] = { 0, 1, 63, 64, 65, 100, 10000 };
     var[mut] seek_ok: bol = true;
     var[mut] oi: int = 0;
     while (oi < 7) {
         var pos: int = offsets[oi];
-        libhash::xof_seek([mut, bor]x1025, pos);
-        var slice: vec[u8] = libhash::xof_read([mut, bor]x1025, 37);
-        var[mut] j: int = 0;
-        while (j < 37) {
-            if (slice[j] != full[pos + j]) { seek_ok = false; };
-            j = j + 1;
+        libhash::xof_seek([mut, bor]x1025, pos) || on(_e) { seek_ok = false; };
+        var slice: vec[u8] = libhash::xof_read([mut, bor]x1025, 37) || on(_e) { seek_ok = false; empty_u8 };
+        if (.len(slice) != 37) {
+            seek_ok = false;
+        } else {
+            var[mut] j: int = 0;
+            while (j < 37) {
+                if (slice[j] != full[pos + j]) { seek_ok = false; };
+                j = j + 1;
+            };
         };
         oi = oi + 1;
     };
     bad = bad + expect_true("blake3 xof_seek matches sequential stream at 0..10000", seek_ok);
+
+    // XOF overflow and negative-offset LimitExceeded error paths.
+    var[mut] err_neg_seek: bol = false;
+    libhash::xof_seek([mut, bor]x1025, 0 - 1) || on(e) {
+        when(e) { is(libhash::HashError::LimitExceeded) { err_neg_seek = true; } * {} };
+    };
+    var[mut] err_neg_read: bol = false;
+    var _rdn: vec[u8] = libhash::xof_read([mut, bor]x1025, 0 - 4) || on(e) {
+        when(e) { is(libhash::HashError::LimitExceeded) { err_neg_read = true; } * {} };
+        empty_u8
+    };
+    var[mut] err_ovf: bol = false;
+    libhash::xof_seek([mut, bor]x1025, 9223372036854775807) || on(_e) {};
+    var[mut] ovf_buf: vec[u8] = {};
+    libhash::xof_fill([mut, bor]x1025, [mut, bor]ovf_buf, 1) || on(e) {
+        when(e) { is(libhash::HashError::LimitExceeded) { err_ovf = true; } * {} };
+    };
+    bad = bad + expect_true("blake3 xof_seek/xof_fill/xof_read report LimitExceeded on invalid/overflow",
+        err_neg_seek and err_neg_read and err_ovf);
+
+    // blake3_zeroize clears keyed state.
+    var zkey: arr[u8, 32] = b3_test_key();
+    var[mut] hz: libhash::Blake3 = libhash::blake3_new_keyed([bor]zkey);
+    libhash::blake3_update([mut, bor]hz, [bor]inp1025);
+    libhash::blake3_zeroize([mut, bor]hz);
+    bad = bad + expect_true("blake3_zeroize clears key words, flags, and stack",
+        hz.key_words[0] == 0 and hz.key_words[7] == 0 and hz.flags == 0 and hz.cv_stack_len == 0 and hz.chunk_state.block_len == 0);
 
     // Streaming chunk splits across 64B and 1024B boundaries + clone/reset/non-destructive finalize.
     var inp2049: vec[u8] = make_b3_input(2049);

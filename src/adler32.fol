@@ -14,11 +14,12 @@ fun[exp] adler32_new(): Adler32 = {
 
 fun adler32_step_slice(s1_in: int, s2_in: int, data[bor]: vec[u8], start: int, len: int): Adler32 = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return { s1 = s1_in, s2 = s2_in }; };
+    if (len <= 0 or start < 0 or start >= dlen) { return { s1 = s1_in, s2 = s2_in }; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     var[mut] s1: int = s1_in;
     var[mut] s2: int = s2_in;
     while (off < end) {

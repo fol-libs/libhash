@@ -382,14 +382,17 @@ fun[exp] blake3_new_derive_key(context: str): Blake3 = {
     };
 };
 
-// Streaming update, finalize, reset, and clone routines.
+// Streaming update, finalize, reset, zeroize, and clone routines.
+con XOF_MAX_I64: int = 9223372036854775807;
+
 pro[exp] blake3_update_slice(h[mut, bor]: Blake3, data[bor]: vec[u8], start: int, len: int): non = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return; };
+    if (len <= 0 or start < 0 or start >= dlen) { return; };
+    var avail: int = dlen - start;
+    var[mut] take_total: int = len;
+    if (take_total > avail) { take_total = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take_total;
     while (off < end) {
         if (b3_chunk_len([bor]h.chunk_state) == BLAKE3_CHUNK_LEN) {
             var node: XofReader = b3_chunk_xof_node([bor]h.chunk_state);
@@ -477,6 +480,16 @@ pro[exp] blake3_reset(h[mut, bor]: Blake3): non = {
     return;
 };
 
+pro[exp] blake3_zeroize(h[mut, bor]: Blake3): non = {
+    var z8: arr[int, 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    h.chunk_state = b3_chunk_new(z8, 0, 0);
+    h.key_words = z8;
+    h.cv_stack = zero_cv_stack();
+    h.cv_stack_len = 0;
+    h.flags = 0;
+    return;
+};
+
 fun[exp] blake3_clone(h[bor]: Blake3): Blake3 = {
     return {
         chunk_state = h.chunk_state,
@@ -487,18 +500,18 @@ fun[exp] blake3_clone(h[bor]: Blake3): Blake3 = {
     };
 };
 
-// Seekable XOF reader operations.
-pro[exp] xof_seek(r[mut, bor]: XofReader, position: int): non = {
-    if (position < 0) {
-        r.pos = 0;
-        return;
-    };
+// Seekable XOF reader operations with overflow guards.
+pro[exp] xof_seek(r[mut, bor]: XofReader, position: int): non / HashError = {
+    if (position < 0) { report HashError::LimitExceeded; };
     r.pos = position;
     return;
 };
 
-pro[exp] xof_fill(r[mut, bor]: XofReader, out[mut, bor]: vec[u8], count: int): non = {
-    if (count <= 0) { return; };
+pro[exp] xof_fill(r[mut, bor]: XofReader, out[mut, bor]: vec[u8], count: int): non / HashError = {
+    if (count < 0) { report HashError::LimitExceeded; };
+    if (count == 0) { return; };
+    if (count > XOF_MAX_I64 - r.pos) { report HashError::LimitExceeded; };
+    if (count > XOF_MAX_I64 - .len(out)) { report HashError::LimitExceeded; };
     out.reserve(.len(out) + count);
     var[mut] rem: int = count;
     while (rem > 0) {
@@ -529,9 +542,9 @@ pro[exp] xof_fill(r[mut, bor]: XofReader, out[mut, bor]: vec[u8], count: int): n
     return;
 };
 
-pro[exp] xof_read(r[mut, bor]: XofReader, count: int): vec[u8] = {
+pro[exp] xof_read(r[mut, bor]: XofReader, count: int): vec[u8] / HashError = {
     var[mut] out: vec[u8] = {};
-    xof_fill(r, [mut, bor]out, count);
+    xof_fill(r, [mut, bor]out, count) || report;
     return out;
 };
 

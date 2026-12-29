@@ -1,7 +1,9 @@
-// Constant-time byte and digest comparisons backed by .bytes_equal_ct, plus buffer zeroization.
+// Constant-time byte, digest, and hex comparisons backed by .bytes_equal_ct, plus zeroization.
 
 fun[exp] ct_eq_bytes(a[bor]: vec[u8], b[bor]: vec[u8]): bol = {
-    return .bytes_equal_ct(bits::encode_hex_ct(a), bits::encode_hex_ct(b));
+    var sa: str = bits::encode_hex_ct(a);
+    var sb: str = bits::encode_hex_ct(b);
+    return .bytes_equal_ct(sa, sb);
 };
 
 fun[exp] ct_eq_16(a[bor]: Digest16, b[bor]: Digest16): bol = {
@@ -19,7 +21,14 @@ fun[exp] ct_eq_16(a[bor]: Digest16, b[bor]: Digest16): bol = {
         hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
         i = i + 1;
     };
-    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var eq: bol = .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var[mut] z: int = 0;
+    while (z < 32) {
+        ha[z] = 0;
+        hb[z] = 0;
+        z = z + 1;
+    };
+    return eq;
 };
 
 fun[exp] ct_eq_20(a[bor]: Digest20, b[bor]: Digest20): bol = {
@@ -37,7 +46,14 @@ fun[exp] ct_eq_20(a[bor]: Digest20, b[bor]: Digest20): bol = {
         hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
         i = i + 1;
     };
-    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var eq: bol = .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var[mut] z: int = 0;
+    while (z < 40) {
+        ha[z] = 0;
+        hb[z] = 0;
+        z = z + 1;
+    };
+    return eq;
 };
 
 fun[exp] ct_eq_28(a[bor]: Digest28, b[bor]: Digest28): bol = {
@@ -55,7 +71,14 @@ fun[exp] ct_eq_28(a[bor]: Digest28, b[bor]: Digest28): bol = {
         hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
         i = i + 1;
     };
-    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var eq: bol = .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var[mut] z: int = 0;
+    while (z < 56) {
+        ha[z] = 0;
+        hb[z] = 0;
+        z = z + 1;
+    };
+    return eq;
 };
 
 fun[exp] ct_eq_32(a[bor]: Digest32, b[bor]: Digest32): bol = {
@@ -73,7 +96,14 @@ fun[exp] ct_eq_32(a[bor]: Digest32, b[bor]: Digest32): bol = {
         hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
         i = i + 1;
     };
-    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var eq: bol = .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var[mut] z: int = 0;
+    while (z < 64) {
+        ha[z] = 0;
+        hb[z] = 0;
+        z = z + 1;
+    };
+    return eq;
 };
 
 fun[exp] ct_eq_48(a[bor]: Digest48, b[bor]: Digest48): bol = {
@@ -91,7 +121,14 @@ fun[exp] ct_eq_48(a[bor]: Digest48, b[bor]: Digest48): bol = {
         hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
         i = i + 1;
     };
-    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var eq: bol = .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var[mut] z: int = 0;
+    while (z < 96) {
+        ha[z] = 0;
+        hb[z] = 0;
+        z = z + 1;
+    };
+    return eq;
 };
 
 fun[exp] ct_eq_64(a[bor]: Digest64, b[bor]: Digest64): bol = {
@@ -109,23 +146,57 @@ fun[exp] ct_eq_64(a[bor]: Digest64, b[bor]: Digest64): bol = {
         hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
         i = i + 1;
     };
-    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var eq: bol = .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+    var[mut] z: int = 0;
+    while (z < 128) {
+        ha[z] = 0;
+        hb[z] = 0;
+        z = z + 1;
+    };
+    return eq;
 };
 
 fun[exp] ct_eq_hex(a: str, b: str): bol = {
-    var da: opt[vec[u8]] = bits::decode_hex(a);
-    var db: opt[vec[u8]] = bits::decode_hex(b);
-    when(da) {
-        on(ba) {
-            when(db) {
-                on(bb) { return ct_eq_bytes([bor]ba, [bor]bb); }
-                * { return false; }
-            };
-        }
-        * { return false; }
+    var[mut] ra: vec[u8] = .str_bytes(a);
+    var[mut] rb: vec[u8] = .str_bytes(b);
+    var la: int = .len(ra);
+    var lb: int = .len(rb);
+    var[mut] na: vec[u8] = {};
+    var[mut] nb: vec[u8] = {};
+    na.reserve(la);
+    nb.reserve(lb);
+    var[mut] invalid_mask: int = .bit_or(.bit_and(la, 1), .bit_and(lb, 1));
+    var[mut] i: int = 0;
+    while (i < la) {
+        var nib: int = bits::hex_nibble_value_ct(bits::from_u8(ra[i]));
+        invalid_mask = .bit_or(invalid_mask, .ushr(nib, 63));
+        na.push(bits::hex_nibble_lower_ct(nib));
+        i = i + 1;
     };
+    i = 0;
+    while (i < lb) {
+        var nib: int = bits::hex_nibble_value_ct(bits::from_u8(rb[i]));
+        invalid_mask = .bit_or(invalid_mask, .ushr(nib, 63));
+        nb.push(bits::hex_nibble_lower_ct(nib));
+        i = i + 1;
+    };
+    var eq: bol = .bytes_equal_ct(.str_from_bytes(na), .str_from_bytes(nb));
+    var[mut] z: int = 0;
+    while (z < la) {
+        na[z] = 0;
+        ra[z] = 0;
+        z = z + 1;
+    };
+    z = 0;
+    while (z < lb) {
+        nb[z] = 0;
+        rb[z] = 0;
+        z = z + 1;
+    };
+    return eq and (invalid_mask == 0);
 };
 
+// Explicit in-place zeroization for byte buffers and fixed-size digests.
 pro[exp] zeroize_bytes(buf[mut, bor]: vec[u8]): non = {
     var n: int = .len(buf);
     var[mut] i: int = 0;
@@ -133,5 +204,41 @@ pro[exp] zeroize_bytes(buf[mut, bor]: vec[u8]): non = {
         buf[i] = 0;
         i = i + 1;
     };
+    return;
+};
+
+pro[exp] zeroize_digest16(d[mut, bor]: Digest16): non = {
+    var[mut] i: int = 0;
+    while (i < 16) { d.bytes[i] = 0; i = i + 1; };
+    return;
+};
+
+pro[exp] zeroize_digest20(d[mut, bor]: Digest20): non = {
+    var[mut] i: int = 0;
+    while (i < 20) { d.bytes[i] = 0; i = i + 1; };
+    return;
+};
+
+pro[exp] zeroize_digest28(d[mut, bor]: Digest28): non = {
+    var[mut] i: int = 0;
+    while (i < 28) { d.bytes[i] = 0; i = i + 1; };
+    return;
+};
+
+pro[exp] zeroize_digest32(d[mut, bor]: Digest32): non = {
+    var[mut] i: int = 0;
+    while (i < 32) { d.bytes[i] = 0; i = i + 1; };
+    return;
+};
+
+pro[exp] zeroize_digest48(d[mut, bor]: Digest48): non = {
+    var[mut] i: int = 0;
+    while (i < 48) { d.bytes[i] = 0; i = i + 1; };
+    return;
+};
+
+pro[exp] zeroize_digest64(d[mut, bor]: Digest64): non = {
+    var[mut] i: int = 0;
+    while (i < 64) { d.bytes[i] = 0; i = i + 1; };
     return;
 };

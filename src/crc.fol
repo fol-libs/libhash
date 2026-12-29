@@ -23,11 +23,12 @@ fun crc32_step_slice(
     len: int,
 ): int = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return crc_in; };
+    if (len <= 0 or start < 0 or start >= dlen) { return crc_in; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     var[mut] c: int = crc_in;
     while (off + 8 <= end) {
         var lo: int = bits::read_le32(data, off);
@@ -222,11 +223,12 @@ fun crc64_step_slice(
     len: int,
 ): int = {
     var dlen: int = .len(data);
-    if (len <= 0 or start >= dlen) { return crc_in; };
+    if (len <= 0 or start < 0 or start >= dlen) { return crc_in; };
+    var avail: int = dlen - start;
+    var[mut] take: int = len;
+    if (take > avail) { take = avail; };
     var[mut] off: int = start;
-    if (off < 0) { off = 0; };
-    var[mut] end: int = off + len;
-    if (end > dlen) { end = dlen; };
+    var end: int = off + take;
     var[mut] c: int = crc_in;
     while (off + 8 <= end) {
         c = .bit_xor(c, bits::read_le64(data, off));
