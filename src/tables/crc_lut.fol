@@ -1,0 +1,77 @@
+// Reflected CRC-32 and CRC-64 polynomials and slicing-by-8 8x256 lookup table builders.
+
+con[exp] CRC32_POLY_IEEE: int = 0xEDB88320;
+con[exp] CRC32_POLY_CASTAGNOLI: int = 0x82F63B78;
+con[exp] CRC32_POLY_KOOPMAN: int = 0xEB31D82E;
+
+fun[exp] crc64_poly_ecma(): int = {
+    return bits::u64_pair(0xC96C5795, 0xD7870F42);
+};
+
+fun[exp] crc64_poly_iso(): int = {
+    return bits::u64_pair(0xD8000000, 0x00000000);
+};
+
+fun[exp] build_crc32_s8_lut(poly: int): vec[int] = {
+    var[mut] lut: vec[int] = {};
+    lut.reserve(2048);
+    var[mut] i: int = 0;
+    while (i < 256) {
+        var[mut] c: int = i;
+        var[mut] b: int = 0;
+        while (b < 8) {
+            if (.bit_and(c, 1) != 0) {
+                c = .bit_xor(.ushr(c, 1), poly);
+            } else {
+                c = .ushr(c, 1);
+            };
+            b = b + 1;
+        };
+        lut.push(bits::mask32(c));
+        i = i + 1;
+    };
+    var[mut] k: int = 1;
+    while (k < 8) {
+        var prev_base: int = (k - 1) * 256;
+        i = 0;
+        while (i < 256) {
+            var p: int = lut[prev_base + i];
+            lut.push(.bit_xor(.ushr(p, 8), lut[.bit_and(p, 255)]));
+            i = i + 1;
+        };
+        k = k + 1;
+    };
+    return lut;
+};
+
+fun[exp] build_crc64_s8_lut(poly: int): vec[int] = {
+    var[mut] lut: vec[int] = {};
+    lut.reserve(2048);
+    var[mut] i: int = 0;
+    while (i < 256) {
+        var[mut] c: int = i;
+        var[mut] b: int = 0;
+        while (b < 8) {
+            if (.bit_and(c, 1) != 0) {
+                c = .bit_xor(.ushr(c, 1), poly);
+            } else {
+                c = .ushr(c, 1);
+            };
+            b = b + 1;
+        };
+        lut.push(c);
+        i = i + 1;
+    };
+    var[mut] k: int = 1;
+    while (k < 8) {
+        var prev_base: int = (k - 1) * 256;
+        i = 0;
+        while (i < 256) {
+            var p: int = lut[prev_base + i];
+            lut.push(.bit_xor(.ushr(p, 8), lut[.bit_and(p, 255)]));
+            i = i + 1;
+        };
+        k = k + 1;
+    };
+    return lut;
+};

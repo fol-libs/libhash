@@ -1,0 +1,133 @@
+// Reference check values, slicing-by-8, combine associativity, and file checksum tests.
+
+fun make_checksum_buf(n: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        out.push(libhash::bits::to_u8((i * 131) + 17));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun slice_vec_u8(src[bor]: vec[u8], start: int, count: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(count);
+    var[mut] i: int = 0;
+    while (i < count) {
+        out.push(src[start + i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[] test_crc32_and_crc64(): int = {
+    var[mut] bad: int = 0;
+    var check_str: str = "123456789";
+
+    // Standard "123456789" check values and std::codec::crc32 / STUN FINGERPRINT parity.
+    var ieee: int = libhash::crc32_ieee_str(check_str);
+    var castagnoli: int = libhash::crc32_castagnoli_str(check_str);
+    var koopman: int = libhash::crc32_koopman_str(check_str);
+    bad = bad + expect_true("crc32 IEEE/C/K standard check values",
+        ieee == 0xCBF43926
+        and castagnoli == 0xE3069283
+        and koopman == 0x2D3DD0AE);
+    bad = bad + expect_true("crc32 IEEE parity vs std::codec::crc32 & STUN FINGERPRINT XOR",
+        ieee == std::codec::crc32(check_str)
+        and libhash::crc32_ieee_str("") == std::codec::crc32("")
+        and .bit_xor(libhash::crc32_ieee_str(""), 0x5354554E) == 0x5354554E);
+
+    var c64_ecma: int = libhash::crc64_ecma_str(check_str);
+    var c64_iso: int = libhash::crc64_iso_str(check_str);
+    bad = bad + expect_true("crc64 ECMA & ISO standard check values",
+        libhash::bits::u64_to_hex(c64_ecma) == "995dc9bbdf1939fa"
+        and libhash::bits::u64_to_hex(c64_iso) == "b90956c775a41001");
+
+    // Streaming CRC-32/64 clone, reset, and unaligned slicing-by-8 equivalence.
+    var buf: vec[u8] = make_checksum_buf(1031);
+    var[mut] sc32: libhash::Crc32 = libhash::crc32_castagnoli_new();
+    libhash::crc32_update_slice([mut, bor]sc32, [bor]buf, 0, 3);
+    var[mut] sc32_c: libhash::Crc32 = libhash::crc32_clone([bor]sc32);
+    libhash::crc32_update_slice([mut, bor]sc32, [bor]buf, 3, 1028);
+    libhash::crc32_update_str([mut, bor]sc32_c, "diff");
+    bad = bad + expect_true("crc32 streaming unaligned & clone",
+        libhash::crc32_finalize([bor]sc32) == libhash::crc32_castagnoli([bor]buf)
+        and libhash::crc32_finalize([bor]sc32) != libhash::crc32_finalize([bor]sc32_c));
+    libhash::crc32_reset([mut, bor]sc32);
+    bad = bad + expect_true("crc32 reset matches empty", libhash::crc32_finalize([bor]sc32) == 0);
+
+    var[mut] sc64: libhash::Crc64 = libhash::crc64_ecma_new();
+    libhash::crc64_update_slice([mut, bor]sc64, [bor]buf, 0, 5);
+    libhash::crc64_update_slice([mut, bor]sc64, [bor]buf, 5, 1026);
+    bad = bad + expect_true("crc64 streaming unaligned equivalence",
+        libhash::crc64_finalize([bor]sc64) == libhash::crc64_ecma([bor]buf));
+
+    // crc32_combine associativity across IEEE, Castagnoli, and Koopman.
+    var p0: vec[u8] = slice_vec_u8([bor]buf, 0, 0);
+    var p1: vec[u8] = slice_vec_u8([bor]buf, 0, 1);
+    var p2: vec[u8] = slice_vec_u8([bor]buf, 1, 1030);
+    var pa: vec[u8] = slice_vec_u8([bor]buf, 0, 317);
+    var pb: vec[u8] = slice_vec_u8([bor]buf, 317, 714);
+    var full_ieee: int = libhash::crc32_ieee([bor]buf);
+    var full_c: int = libhash::crc32_castagnoli([bor]buf);
+    var full_k: int = libhash::crc32_koopman([bor]buf);
+    bad = bad + expect_true("crc32_combine IEEE/C/K across splits (0, 1, 317)",
+        libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]p0), full_ieee, 1031) == full_ieee
+        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, full_ieee, libhash::crc32_ieee([bor]p0), 0) == full_ieee
+        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]p1), libhash::crc32_ieee([bor]p2), 1030) == full_ieee
+        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Ieee, libhash::crc32_ieee([bor]pa), libhash::crc32_ieee([bor]pb), 714) == full_ieee
+        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Castagnoli, libhash::crc32_castagnoli([bor]pa), libhash::crc32_castagnoli([bor]pb), 714) == full_c
+        and libhash::crc32_combine(libhash::ChecksumAlg::Crc32Koopman, libhash::crc32_koopman([bor]pa), libhash::crc32_koopman([bor]pb), 714) == full_k);
+
+    // Streaming crc32_file test (> 64 KiB) and missing file IoError.
+    var tmp_path: str = .temp_file_in("/tmp", "libhash-crc-");
+    var big: vec[u8] = make_checksum_buf(70000);
+    var _wr: int = .write_bytes(tmp_path, [bor]big);
+    var[mut] cf_ok: bol = true;
+    var cf_val: int = libhash::crc32_file(tmp_path) || on(_e) { cf_ok = false; 0 };
+    var _rm: int = .remove_file(tmp_path);
+    bad = bad + expect_true("crc32_file >64KiB matches crc32_ieee",
+        cf_ok and cf_val == libhash::crc32_ieee([bor]big));
+
+    return bad;
+};
+
+pro[] test_adler32(): int = {
+    var[mut] bad: int = 0;
+
+    bad = bad + expect_true("adler32 empty/123456789/Wikipedia",
+        libhash::adler32_str("") == 1
+        and libhash::adler32_str("123456789") == 0x091E01DE
+        and libhash::adler32_str("Wikipedia") == 0x11E60398);
+
+    // > 5552-byte buffer exercising deferred-modulo NMAX wrap and adler32_combine.
+    var big: vec[u8] = make_checksum_buf(12000);
+    var full_a: int = libhash::adler32([bor]big);
+    bad = bad + expect_true("adler32 12000B deferred-mod reference", full_a == 0x4DA257EA);
+
+    var[mut] sa: libhash::Adler32 = libhash::adler32_new();
+    libhash::adler32_update_slice([mut, bor]sa, [bor]big, 0, 5551);
+    libhash::adler32_update_slice([mut, bor]sa, [bor]big, 5551, 2);
+    libhash::adler32_update_slice([mut, bor]sa, [bor]big, 5553, 6447);
+    bad = bad + expect_true("adler32 streaming across NMAX=5552 boundary",
+        libhash::adler32_finalize([bor]sa) == full_a);
+
+    var part1: vec[u8] = slice_vec_u8([bor]big, 0, 5553);
+    var part2: vec[u8] = slice_vec_u8([bor]big, 5553, 6447);
+    var empty: vec[u8] = {};
+    bad = bad + expect_true("adler32_combine across 0 and >5552B splits",
+        libhash::adler32_combine(libhash::adler32([bor]empty), full_a, 12000) == full_a
+        and libhash::adler32_combine(full_a, libhash::adler32([bor]empty), 0) == full_a
+        and libhash::adler32_combine(libhash::adler32([bor]part1), libhash::adler32([bor]part2), 6447) == full_a);
+
+    return bad;
+};
+
+pro[] run_checksums_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_crc32_and_crc64();
+    bad = bad + test_adler32();
+    return bad;
+};

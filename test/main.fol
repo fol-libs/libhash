@@ -19,6 +19,7 @@ pro[] main(): int = {
     bad = bad + run_sha3_tests();
     bad = bad + run_blake3_tests();
     bad = bad + run_hmac_hkdf_tests();
+    bad = bad + run_checksums_tests();
     std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
     return bad;
 };

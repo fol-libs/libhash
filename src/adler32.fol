@@ -1,0 +1,92 @@
+// RFC 1950 Adler-32 checksum with deferred modulo (NMAX = 5552) and combine.
+
+con MOD_ADLER: int = 65521;
+con ADLER_NMAX: int = 5552;
+
+typ[exp] Adler32: rec = {
+    s1: int,
+    s2: int,
+};
+
+fun[exp] adler32_new(): Adler32 = {
+    return { s1 = 1, s2 = 0 };
+};
+
+fun adler32_step_slice(s1_in: int, s2_in: int, data[bor]: vec[u8], start: int, len: int): Adler32 = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return { s1 = s1_in, s2 = s2_in }; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var[mut] s1: int = s1_in;
+    var[mut] s2: int = s2_in;
+    while (off < end) {
+        var rem: int = end - off;
+        var[mut] batch: int = ADLER_NMAX;
+        if (rem < batch) { batch = rem; };
+        var limit: int = off + batch;
+        while (off < limit) {
+            s1 = s1 + bits::from_u8(data[off]);
+            s2 = s2 + s1;
+            off = off + 1;
+        };
+        s1 = s1 % MOD_ADLER;
+        s2 = s2 % MOD_ADLER;
+    };
+    return { s1 = s1, s2 = s2 };
+};
+
+pro[exp] adler32_update_slice(a[mut, bor]: Adler32, data[bor]: vec[u8], start: int, len: int): non = {
+    var next: Adler32 = adler32_step_slice(a.s1, a.s2, data, start, len);
+    a.s1 = next.s1;
+    a.s2 = next.s2;
+    return;
+};
+
+pro[exp] adler32_update(a[mut, bor]: Adler32, data[bor]: vec[u8]): non = {
+    adler32_update_slice(a, data, 0, .len(data));
+    return;
+};
+
+pro[exp] adler32_update_str(a[mut, bor]: Adler32, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    adler32_update_slice(a, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] adler32_finalize(a[bor]: Adler32): int = {
+    return bits::mask32(.bit_or(.shl(a.s2, 16), a.s1));
+};
+
+pro[exp] adler32_reset(a[mut, bor]: Adler32): non = {
+    a.s1 = 1;
+    a.s2 = 0;
+    return;
+};
+
+fun[exp] adler32_clone(a[bor]: Adler32): Adler32 = {
+    return { s1 = a.s1, s2 = a.s2 };
+};
+
+fun[exp] adler32(data[bor]: vec[u8]): int = {
+    var st: Adler32 = adler32_step_slice(1, 0, data, 0, .len(data));
+    return adler32_finalize([bor]st);
+};
+
+fun[exp] adler32_str(text: str): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return adler32([bor]raw);
+};
+
+fun[exp] adler32_combine(a1: int, a2: int, len2: int): int = {
+    if (len2 <= 0) { return bits::mask32(a1); };
+    var rem: int = len2 % MOD_ADLER;
+    var s1_a: int = .bit_and(a1, 65535);
+    var s2_a: int = .bit_and(.ushr(a1, 16), 65535);
+    var s1_b: int = .bit_and(a2, 65535);
+    var s2_b: int = .bit_and(.ushr(a2, 16), 65535);
+    var sum1: int = (s1_a + s1_b + MOD_ADLER - 1) % MOD_ADLER;
+    var sum2: int = (((rem * s1_a) % MOD_ADLER) + s2_a + s2_b + MOD_ADLER - rem) % MOD_ADLER;
+    return bits::mask32(.bit_or(.shl(sum2, 16), sum1));
+};
