@@ -1,0 +1,42 @@
+pro[] build(): non = {
+    var build = .build();
+    build.meta({
+        name = "libhash",
+        version = "0.1.0",
+        kind = "lib",
+        description = "Pure-FOL cryptographic and non-cryptographic hashing, MAC, KDF, and checksum library",
+        license = "MIT",
+    });
+    build.add_dep({ alias = "std", source = "internal", target = "standard" });
+    var graph = build.graph();
+    var target = graph.standard_target();
+    var optimize = graph.standard_optimize();
+    var root = graph.add_module({ name = "root", root = "src/lib.fol" });
+    var lib = graph.add_static_lib({
+        name = "libhash",
+        root = "src/lib.fol",
+        fol_model = "memo",
+        target = target,
+        optimize = optimize,
+    });
+    var app = graph.add_exe({
+        name = "libhash",
+        root = "cmd/main.fol",
+        fol_model = "memo",
+        target = target,
+        optimize = optimize,
+    });
+    var tests = graph.add_test({
+        name = "libhash-test",
+        root = "test/main.fol",
+        fol_model = "memo",
+        target = target,
+        optimize = optimize,
+    });
+    build.export_module({ name = "root", module = root });
+    build.export_artifact({ name = "libhash", artifact = lib });
+    graph.install(lib);
+    graph.install(app);
+    graph.add_run(app);
+    return;
+};
