@@ -1,0 +1,474 @@
+// Dynamic AnyHasher dispatch across all HashAlg variants and 64 KiB streaming file hashing.
+
+con FILE_CHUNK_SIZE: int = 65536;
+
+typ[exp] AnyHasher: ent = {
+    con Sha224: Sha224;
+    con Sha256: Sha256;
+    con Sha384: Sha384;
+    con Sha512: Sha512;
+    con Sha512_256: Sha512_256;
+    con Sha3_224: Sha3_224;
+    con Sha3_256: Sha3_256;
+    con Sha3_384: Sha3_384;
+    con Sha3_512: Sha3_512;
+    con Keccak256: Keccak256;
+    con Blake3: Blake3;
+    con Sha1: Sha1;
+    con Md5: Md5;
+};
+
+fun[exp] any_hasher_new(alg: HashAlg): AnyHasher = {
+    when(alg) {
+        is(HashAlg::Sha224) { return AnyHasher::Sha224(sha224_new()); }
+        is(HashAlg::Sha256) { return AnyHasher::Sha256(sha256_new()); }
+        is(HashAlg::Sha384) { return AnyHasher::Sha384(sha384_new()); }
+        is(HashAlg::Sha512) { return AnyHasher::Sha512(sha512_new()); }
+        is(HashAlg::Sha512_256) { return AnyHasher::Sha512_256(sha512_256_new()); }
+        is(HashAlg::Sha3_224) { return AnyHasher::Sha3_224(sha3_224_new()); }
+        is(HashAlg::Sha3_256) { return AnyHasher::Sha3_256(sha3_256_new()); }
+        is(HashAlg::Sha3_384) { return AnyHasher::Sha3_384(sha3_384_new()); }
+        is(HashAlg::Sha3_512) { return AnyHasher::Sha3_512(sha3_512_new()); }
+        is(HashAlg::Keccak256) { return AnyHasher::Keccak256(keccak256_new()); }
+        is(HashAlg::Blake3) { return AnyHasher::Blake3(blake3_new()); }
+        is(HashAlg::Sha1) { return AnyHasher::Sha1(sha1_new()); }
+        is(HashAlg::Md5) { return AnyHasher::Md5(md5_new()); }
+    };
+};
+
+fun[exp] any_hasher_alg(h[bor]: AnyHasher): HashAlg = {
+    when(h) {
+        is(AnyHasher::Sha224(_x)) { return HashAlg::Sha224; }
+        is(AnyHasher::Sha256(_x)) { return HashAlg::Sha256; }
+        is(AnyHasher::Sha384(_x)) { return HashAlg::Sha384; }
+        is(AnyHasher::Sha512(_x)) { return HashAlg::Sha512; }
+        is(AnyHasher::Sha512_256(_x)) { return HashAlg::Sha512_256; }
+        is(AnyHasher::Sha3_224(_x)) { return HashAlg::Sha3_224; }
+        is(AnyHasher::Sha3_256(_x)) { return HashAlg::Sha3_256; }
+        is(AnyHasher::Sha3_384(_x)) { return HashAlg::Sha3_384; }
+        is(AnyHasher::Sha3_512(_x)) { return HashAlg::Sha3_512; }
+        is(AnyHasher::Keccak256(_x)) { return HashAlg::Keccak256; }
+        is(AnyHasher::Blake3(_x)) { return HashAlg::Blake3; }
+        is(AnyHasher::Sha1(_x)) { return HashAlg::Sha1; }
+        is(AnyHasher::Md5(_x)) { return HashAlg::Md5; }
+    };
+};
+
+pro[exp] any_hasher_update_slice(h[mut, bor]: AnyHasher, data[bor]: vec[u8], start: int, len: int): non = {
+    when(h) {
+        is(AnyHasher::Sha224(inner)) {
+            var[mut] x: Sha224 = inner;
+            sha224_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha224(x);
+        }
+        is(AnyHasher::Sha256(inner)) {
+            var[mut] x: Sha256 = inner;
+            sha256_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha256(x);
+        }
+        is(AnyHasher::Sha384(inner)) {
+            var[mut] x: Sha384 = inner;
+            sha384_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha384(x);
+        }
+        is(AnyHasher::Sha512(inner)) {
+            var[mut] x: Sha512 = inner;
+            sha512_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha512(x);
+        }
+        is(AnyHasher::Sha512_256(inner)) {
+            var[mut] x: Sha512_256 = inner;
+            sha512_256_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha512_256(x);
+        }
+        is(AnyHasher::Sha3_224(inner)) {
+            var[mut] x: Sha3_224 = inner;
+            sha3_224_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha3_224(x);
+        }
+        is(AnyHasher::Sha3_256(inner)) {
+            var[mut] x: Sha3_256 = inner;
+            sha3_256_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha3_256(x);
+        }
+        is(AnyHasher::Sha3_384(inner)) {
+            var[mut] x: Sha3_384 = inner;
+            sha3_384_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha3_384(x);
+        }
+        is(AnyHasher::Sha3_512(inner)) {
+            var[mut] x: Sha3_512 = inner;
+            sha3_512_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha3_512(x);
+        }
+        is(AnyHasher::Keccak256(inner)) {
+            var[mut] x: Keccak256 = inner;
+            keccak256_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Keccak256(x);
+        }
+        is(AnyHasher::Blake3(inner)) {
+            var[mut] x: Blake3 = inner;
+            blake3_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Blake3(x);
+        }
+        is(AnyHasher::Sha1(inner)) {
+            var[mut] x: Sha1 = inner;
+            sha1_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Sha1(x);
+        }
+        is(AnyHasher::Md5(inner)) {
+            var[mut] x: Md5 = inner;
+            md5_update_slice([mut, bor]x, data, start, len);
+            h = AnyHasher::Md5(x);
+        }
+    };
+    return;
+};
+
+pro[exp] any_hasher_update(h[mut, bor]: AnyHasher, data[bor]: vec[u8]): non = {
+    any_hasher_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] any_hasher_update_str(h[mut, bor]: AnyHasher, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    any_hasher_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] any_hasher_finalize(h[bor]: AnyHasher): vec[u8] = {
+    when(h) {
+        is(AnyHasher::Sha224(x)) { return sha224_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha256(x)) { return sha256_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha384(x)) { return sha384_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha512(x)) { return sha512_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha512_256(x)) { return sha512_256_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha3_224(x)) { return sha3_224_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha3_256(x)) { return sha3_256_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha3_384(x)) { return sha3_384_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha3_512(x)) { return sha3_512_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Keccak256(x)) { return keccak256_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Blake3(x)) { return blake3_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Sha1(x)) { return sha1_finalize([bor]x).to_vec(); }
+        is(AnyHasher::Md5(x)) { return md5_finalize([bor]x).to_vec(); }
+    };
+};
+
+fun[exp] any_hasher_finalize_hex(h[bor]: AnyHasher): str = {
+    var d: vec[u8] = any_hasher_finalize(h);
+    return hex_encode_bytes([bor]d);
+};
+
+pro[exp] any_hasher_reset(h[mut, bor]: AnyHasher): non = {
+    h = any_hasher_new(any_hasher_alg([bor]h));
+    return;
+};
+
+fun[exp] any_hasher_clone(h[bor]: AnyHasher): AnyHasher = {
+    when(h) {
+        is(AnyHasher::Sha224(x)) { return AnyHasher::Sha224(sha224_clone([bor]x)); }
+        is(AnyHasher::Sha256(x)) { return AnyHasher::Sha256(sha256_clone([bor]x)); }
+        is(AnyHasher::Sha384(x)) { return AnyHasher::Sha384(sha384_clone([bor]x)); }
+        is(AnyHasher::Sha512(x)) { return AnyHasher::Sha512(sha512_clone([bor]x)); }
+        is(AnyHasher::Sha512_256(x)) { return AnyHasher::Sha512_256(sha512_256_clone([bor]x)); }
+        is(AnyHasher::Sha3_224(x)) { return AnyHasher::Sha3_224(sha3_224_clone([bor]x)); }
+        is(AnyHasher::Sha3_256(x)) { return AnyHasher::Sha3_256(sha3_256_clone([bor]x)); }
+        is(AnyHasher::Sha3_384(x)) { return AnyHasher::Sha3_384(sha3_384_clone([bor]x)); }
+        is(AnyHasher::Sha3_512(x)) { return AnyHasher::Sha3_512(sha3_512_clone([bor]x)); }
+        is(AnyHasher::Keccak256(x)) { return AnyHasher::Keccak256(keccak256_clone([bor]x)); }
+        is(AnyHasher::Blake3(x)) { return AnyHasher::Blake3(blake3_clone([bor]x)); }
+        is(AnyHasher::Sha1(x)) { return AnyHasher::Sha1(sha1_clone([bor]x)); }
+        is(AnyHasher::Md5(x)) { return AnyHasher::Md5(md5_clone([bor]x)); }
+    };
+};
+
+// Pure single-block init and short-suffix finalizer used by HMAC.
+fun any_hasher_from_block(alg: HashAlg, blk[bor]: vec[u8]): AnyHasher = {
+    when(alg) {
+        is(HashAlg::Sha224) {
+            return AnyHasher::Sha224({
+                state = sha256_compress_vec(sha224_iv(), blk, 0),
+                buf = zero_buf64(),
+                buf_len = 0,
+                total_len = 64,
+            });
+        }
+        is(HashAlg::Sha256) {
+            return AnyHasher::Sha256({
+                state = sha256_compress_vec(sha256_iv(), blk, 0),
+                buf = zero_buf64(),
+                buf_len = 0,
+                total_len = 64,
+            });
+        }
+        is(HashAlg::Sha384) {
+            return AnyHasher::Sha384({
+                state = sha512_compress_vec(sha384_iv(), blk, 0),
+                buf = zero_buf128(),
+                buf_len = 0,
+                total_lo = 128,
+                total_hi = 0,
+            });
+        }
+        is(HashAlg::Sha512) {
+            return AnyHasher::Sha512({
+                state = sha512_compress_vec(sha512_iv(), blk, 0),
+                buf = zero_buf128(),
+                buf_len = 0,
+                total_lo = 128,
+                total_hi = 0,
+            });
+        }
+        is(HashAlg::Sha512_256) {
+            return AnyHasher::Sha512_256({
+                state = sha512_compress_vec(sha512_256_iv(), blk, 0),
+                buf = zero_buf128(),
+                buf_len = 0,
+                total_lo = 128,
+                total_hi = 0,
+            });
+        }
+        is(HashAlg::Sha3_224) {
+            return AnyHasher::Sha3_224({
+                state = keccak_absorb_vec(zero_lanes25(), blk, 0, 144),
+                buf = zero_buf168(),
+                pos = 0,
+            });
+        }
+        is(HashAlg::Sha3_256) {
+            return AnyHasher::Sha3_256({
+                state = keccak_absorb_vec(zero_lanes25(), blk, 0, 136),
+                buf = zero_buf168(),
+                pos = 0,
+            });
+        }
+        is(HashAlg::Sha3_384) {
+            return AnyHasher::Sha3_384({
+                state = keccak_absorb_vec(zero_lanes25(), blk, 0, 104),
+                buf = zero_buf168(),
+                pos = 0,
+            });
+        }
+        is(HashAlg::Sha3_512) {
+            return AnyHasher::Sha3_512({
+                state = keccak_absorb_vec(zero_lanes25(), blk, 0, 72),
+                buf = zero_buf168(),
+                pos = 0,
+            });
+        }
+        is(HashAlg::Keccak256) {
+            return AnyHasher::Keccak256({
+                state = keccak_absorb_vec(zero_lanes25(), blk, 0, 136),
+                buf = zero_buf168(),
+                pos = 0,
+            });
+        }
+        is(HashAlg::Blake3) {
+            var[mut] blk64: arr[u8, 64] = zero_buf64();
+            var[mut] i: int = 0;
+            while (i < 64) {
+                blk64[i] = blk[i];
+                i = i + 1;
+            };
+            var iv: arr[int, 8] = b3_iv();
+            var cs: Blake3ChunkState = {
+                cv = iv,
+                chunk_counter = 0,
+                block = blk64,
+                block_len = 64,
+                blocks_compressed = 0,
+                flags = 0,
+            };
+            return AnyHasher::Blake3({
+                chunk_state = cs,
+                key_words = iv,
+                cv_stack = zero_cv_stack(),
+                cv_stack_len = 0,
+                flags = 0,
+            });
+        }
+        is(HashAlg::Sha1) {
+            return AnyHasher::Sha1({
+                state = sha1_compress_vec(sha1_iv(), blk, 0),
+                buf = zero_buf64(),
+                buf_len = 0,
+                total_len = 64,
+            });
+        }
+        is(HashAlg::Md5) {
+            return AnyHasher::Md5({
+                state = md5_compress_vec(md5_iv(), blk, 0),
+                buf = zero_buf64(),
+                buf_len = 0,
+                total_len = 64,
+            });
+        }
+    };
+};
+
+fun any_hasher_finish_short(base[bor]: AnyHasher, tail[bor]: vec[u8]): vec[u8] = {
+    var n: int = .len(tail);
+    when(base) {
+        is(AnyHasher::Sha224(x)) {
+            var[mut] buf: arr[u8, 64] = zero_buf64();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return words_to_digest28(sha256_finalize_words(x.state, buf, n, x.total_len + n)).to_vec();
+        }
+        is(AnyHasher::Sha256(x)) {
+            var[mut] buf: arr[u8, 64] = zero_buf64();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return words_to_digest32(sha256_finalize_words(x.state, buf, n, x.total_len + n)).to_vec();
+        }
+        is(AnyHasher::Sha384(x)) {
+            var[mut] buf: arr[u8, 128] = zero_buf128();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return words64_to_digest48(sha512_finalize_words(x.state, buf, n, x.total_lo + n, x.total_hi)).to_vec();
+        }
+        is(AnyHasher::Sha512(x)) {
+            var[mut] buf: arr[u8, 128] = zero_buf128();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return words64_to_digest64(sha512_finalize_words(x.state, buf, n, x.total_lo + n, x.total_hi)).to_vec();
+        }
+        is(AnyHasher::Sha512_256(x)) {
+            var[mut] buf: arr[u8, 128] = zero_buf128();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return words64_to_digest32(sha512_finalize_words(x.state, buf, n, x.total_lo + n, x.total_hi)).to_vec();
+        }
+        is(AnyHasher::Sha3_224(x)) {
+            var[mut] buf: arr[u8, 168] = zero_buf168();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return keccak_to_digest28(keccak_pad_finalize(x.state, buf, n, 144, 0x06)).to_vec();
+        }
+        is(AnyHasher::Sha3_256(x)) {
+            var[mut] buf: arr[u8, 168] = zero_buf168();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return keccak_to_digest32(keccak_pad_finalize(x.state, buf, n, 136, 0x06)).to_vec();
+        }
+        is(AnyHasher::Sha3_384(x)) {
+            var[mut] buf: arr[u8, 168] = zero_buf168();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return keccak_to_digest48(keccak_pad_finalize(x.state, buf, n, 104, 0x06)).to_vec();
+        }
+        is(AnyHasher::Sha3_512(x)) {
+            var[mut] buf: arr[u8, 168] = zero_buf168();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return keccak_to_digest64(keccak_pad_finalize(x.state, buf, n, 72, 0x06)).to_vec();
+        }
+        is(AnyHasher::Keccak256(x)) {
+            var[mut] buf: arr[u8, 168] = zero_buf168();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return keccak_to_digest32(keccak_pad_finalize(x.state, buf, n, 136, 0x01)).to_vec();
+        }
+        is(AnyHasher::Blake3(x)) {
+            var[mut] b3: Blake3 = blake3_clone([bor]x);
+            if (n > 0) {
+                if (b3.chunk_state.block_len == 64) {
+                    var bw: arr[int, 16] = b3_words_from_block([bor]b3.chunk_state.block);
+                    var fl: int = .bit_or(b3.chunk_state.flags, b3_chunk_start_flag(b3.chunk_state.blocks_compressed));
+                    var cur_cv: arr[int, 8] = b3.chunk_state.cv;
+                    var ctr: int = b3.chunk_state.chunk_counter;
+                    b3.chunk_state.cv = b3_first8(b3_compress(cur_cv, bw, ctr, 64, fl));
+                    b3.chunk_state.blocks_compressed = b3.chunk_state.blocks_compressed + 1;
+                    b3.chunk_state.block = zero_buf64();
+                    b3.chunk_state.block_len = 0;
+                };
+                var[mut] i: int = 0;
+                while (i < n) {
+                    b3.chunk_state.block[b3.chunk_state.block_len] = tail[i];
+                    b3.chunk_state.block_len = b3.chunk_state.block_len + 1;
+                    i = i + 1;
+                };
+            };
+            return blake3_finalize([bor]b3).to_vec();
+        }
+        is(AnyHasher::Sha1(x)) {
+            var[mut] buf: arr[u8, 64] = zero_buf64();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return sha1_finalize_words(x.state, buf, n, x.total_len + n).to_vec();
+        }
+        is(AnyHasher::Md5(x)) {
+            var[mut] buf: arr[u8, 64] = zero_buf64();
+            var[mut] i: int = 0;
+            while (i < n) { buf[i] = tail[i]; i = i + 1; };
+            return md5_finalize_words(x.state, buf, n, x.total_len + n).to_vec();
+        }
+    };
+};
+
+// One-shot dynamic dispatch helpers.
+fun[exp] hash_bytes(alg: HashAlg, data[bor]: vec[u8]): vec[u8] = {
+    when(alg) {
+        is(HashAlg::Sha224) { return sha224(data).to_vec(); }
+        is(HashAlg::Sha256) { return sha256(data).to_vec(); }
+        is(HashAlg::Sha384) { return sha384(data).to_vec(); }
+        is(HashAlg::Sha512) { return sha512(data).to_vec(); }
+        is(HashAlg::Sha512_256) { return sha512_256(data).to_vec(); }
+        is(HashAlg::Sha3_224) { return sha3_224(data).to_vec(); }
+        is(HashAlg::Sha3_256) { return sha3_256(data).to_vec(); }
+        is(HashAlg::Sha3_384) { return sha3_384(data).to_vec(); }
+        is(HashAlg::Sha3_512) { return sha3_512(data).to_vec(); }
+        is(HashAlg::Keccak256) { return keccak256(data).to_vec(); }
+        is(HashAlg::Blake3) { return blake3(data).to_vec(); }
+        is(HashAlg::Sha1) { return sha1(data).to_vec(); }
+        is(HashAlg::Md5) { return md5(data).to_vec(); }
+    };
+};
+
+fun[exp] hash_hex(alg: HashAlg, text: str): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    var d: vec[u8] = hash_bytes(alg, [bor]raw);
+    return hex_encode_bytes([bor]d);
+};
+
+// 64 KiB buffered streaming file hashers.
+pro[exp] hash_file(alg: HashAlg, path: str): vec[u8] / HashError = {
+    if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
+    var fh: int = std::fs::open_read(path);
+    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var[mut] h: AnyHasher = any_hasher_new(alg);
+    while (true) {
+        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
+        if (.len(chunk) == 0) {
+            if (.os_error_kind() != 0) {
+                var why: str = std::os::error();
+                var _c: int = std::fs::close(fh);
+                report HashError::IoError(why);
+            };
+            break;
+        };
+        any_hasher_update([mut, bor]h, [bor]chunk);
+    };
+    var _c: int = std::fs::close(fh);
+    return any_hasher_finalize([bor]h);
+};
+
+pro[exp] hash_file_hex(alg: HashAlg, path: str): str / HashError = {
+    var d: vec[u8] = hash_file(alg, path) || report;
+    return hex_encode_bytes([bor]d);
+};
+
+pro[exp] sha256_file(path: str): Digest32 / HashError = {
+    var d: vec[u8] = hash_file(HashAlg::Sha256, path) || report;
+    return digest32_from_bytes([bor]d) || report;
+};
+
+pro[exp] sha512_file(path: str): Digest64 / HashError = {
+    var d: vec[u8] = hash_file(HashAlg::Sha512, path) || report;
+    return digest64_from_bytes([bor]d) || report;
+};
+
+pro[exp] blake3_file(path: str): Digest32 / HashError = {
+    var d: vec[u8] = hash_file(HashAlg::Blake3, path) || report;
+    return digest32_from_bytes([bor]d) || report;
+};

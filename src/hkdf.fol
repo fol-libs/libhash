@@ -1,0 +1,145 @@
+// RFC 5869 HKDF (Extract/Expand/Derive) and RFC 8446 Section 7.1 TLS 1.3 HKDF-Expand-Label.
+
+fun[exp] hkdf_extract(alg: HashAlg, salt[bor]: vec[u8], ikm[bor]: vec[u8]): vec[u8] = {
+    if (.len(salt) == 0) {
+        var hlen: int = alg_output_size(alg);
+        var[mut] zeros: vec[u8] = {};
+        zeros.reserve(hlen);
+        var[mut] i: int = 0;
+        while (i < hlen) {
+            zeros.push(0);
+            i = i + 1;
+        };
+        return hmac_bytes(alg, [bor]zeros, ikm);
+    };
+    return hmac_bytes(alg, salt, ikm);
+};
+
+fun[exp] hkdf_expand(
+    alg: HashAlg,
+    prk[bor]: vec[u8],
+    info[bor]: vec[u8],
+    out_len: int,
+): vec[u8] / HashError = {
+    if (out_len < 0) { report HashError::InvalidLength(out_len); };
+    var max_len: int = hkdf_max_len(alg);
+    if (out_len > max_len) { report HashError::OutputTooLong(out_len); };
+    var[mut] okm: vec[u8] = {};
+    if (out_len == 0) { return okm; };
+    okm.reserve(out_len);
+    var hlen: int = alg_output_size(alg);
+    var n_blocks: int = (out_len + hlen - 1) / hlen;
+    var[mut] kbuf: vec[u8] = hmac_key_block(alg, prk);
+    var[mut] ipad: vec[u8] = hmac_xor_block([bor]kbuf, 0x36);
+    var[mut] opad: vec[u8] = hmac_xor_block([bor]kbuf, 0x5C);
+    var outer_init: AnyHasher = any_hasher_from_block(alg, [bor]opad);
+    var b: int = .len(kbuf);
+    var ilen: int = .len(info);
+    var[mut] prev: vec[u8] = {};
+    var[mut] ctr: int = 1;
+    while (ctr <= n_blocks) {
+        var plen: int = .len(prev);
+        var[mut] msg: vec[u8] = {};
+        msg.reserve(b + plen + ilen + 1);
+        var[mut] i: int = 0;
+        while (i < b) { msg.push(ipad[i]); i = i + 1; };
+        i = 0;
+        while (i < plen) { msg.push(prev[i]); i = i + 1; };
+        i = 0;
+        while (i < ilen) { msg.push(info[i]); i = i + 1; };
+        msg.push(bits::to_u8(ctr));
+        var inner_dig: vec[u8] = hash_bytes(alg, [bor]msg);
+        var next_t: vec[u8] = any_hasher_finish_short([bor]outer_init, [bor]inner_dig);
+        var rem: int = out_len - .len(okm);
+        var[mut] take: int = .len(next_t);
+        if (rem < take) { take = rem; };
+        i = 0;
+        while (i < take) {
+            okm.push(next_t[i]);
+            i = i + 1;
+        };
+        i = 0;
+        while (i < plen) { prev[i] = 0; i = i + 1; };
+        i = 0;
+        while (i < b) { msg[i] = 0; i = i + 1; };
+        prev = next_t;
+        ctr = ctr + 1;
+    };
+    var[mut] z: int = 0;
+    while (z < .len(prev)) { prev[z] = 0; z = z + 1; };
+    z = 0;
+    while (z < b) {
+        kbuf[z] = 0;
+        ipad[z] = 0;
+        opad[z] = 0;
+        z = z + 1;
+    };
+    return okm;
+};
+
+pro[exp] hkdf_expand_into(
+    alg: HashAlg,
+    prk[bor]: vec[u8],
+    info[bor]: vec[u8],
+    out[mut, bor]: vec[u8],
+    out_len: int,
+): non / HashError = {
+    var[mut] derived: vec[u8] = hkdf_expand(alg, prk, info, out_len) || report;
+    var n: int = .len(derived);
+    out.reserve(.len(out) + n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        out.push(derived[i]);
+        i = i + 1;
+    };
+    zeroize_bytes([mut, bor]derived);
+    return;
+};
+
+fun[exp] hkdf_derive(
+    alg: HashAlg,
+    salt[bor]: vec[u8],
+    ikm[bor]: vec[u8],
+    info[bor]: vec[u8],
+    out_len: int,
+): vec[u8] / HashError = {
+    var[mut] prk: vec[u8] = hkdf_extract(alg, salt, ikm);
+    var okm: vec[u8] = hkdf_expand(alg, [bor]prk, info, out_len) || report;
+    var[mut] i: int = 0;
+    while (i < .len(prk)) { prk[i] = 0; i = i + 1; };
+    return okm;
+};
+
+// RFC 8446 Section 7.1 TLS 1.3 HKDF-Expand-Label.
+fun[exp] hkdf_expand_label(
+    alg: HashAlg,
+    secret[bor]: vec[u8],
+    label: str,
+    context[bor]: vec[u8],
+    out_len: int,
+): vec[u8] / HashError = {
+    if (out_len < 0) { report HashError::InvalidLength(out_len); };
+    if (out_len > 65535) { report HashError::OutputTooLong(out_len); };
+    var full_label: vec[u8] = .str_bytes("tls13 " + label);
+    var llen: int = .len(full_label);
+    if (llen > 255) { report HashError::InvalidLength(llen); };
+    var clen: int = .len(context);
+    if (clen > 255) { report HashError::InvalidLength(clen); };
+    var[mut] hkdf_label: vec[u8] = {};
+    hkdf_label.reserve(4 + llen + clen);
+    hkdf_label.push(bits::to_u8(.ushr(out_len, 8)));
+    hkdf_label.push(bits::to_u8(out_len));
+    hkdf_label.push(bits::to_u8(llen));
+    var[mut] i: int = 0;
+    while (i < llen) {
+        hkdf_label.push(full_label[i]);
+        i = i + 1;
+    };
+    hkdf_label.push(bits::to_u8(clen));
+    i = 0;
+    while (i < clen) {
+        hkdf_label.push(context[i]);
+        i = i + 1;
+    };
+    return hkdf_expand(alg, secret, [bor]hkdf_label, out_len) || report;
+};

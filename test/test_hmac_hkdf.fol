@@ -1,0 +1,268 @@
+// RFC 4231, RFC 2202, RFC 5869, RFC 9001 QUIC Initial, AnyHasher, and file hashing tests.
+
+fun make_range_bytes(start: int, count: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(count);
+    var[mut] i: int = 0;
+    while (i < count) {
+        out.push(libhash::bits::to_u8(start + i));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun decode_hex_ok(hex: str): vec[u8] = {
+    var empty: vec[u8] = {};
+    return libhash::hex_decode_bytes(hex) || on(_e) { empty };
+};
+
+pro[] test_rfc4231_and_rfc2202_hmac(): int = {
+    var[mut] bad: int = 0;
+
+    // RFC 4231 Cases 1..7 across SHA-224, SHA-256, SHA-384, SHA-512.
+    var k1: vec[u8] = make_repeat_byte(0x0b, 20);
+    var d1: vec[u8] = .str_bytes("Hi There");
+    bad = bad + expect_true("RFC 4231 Case 1 (224/256/384/512)",
+        libhash::hex_encode_bytes([bor]libhash::hmac_bytes(libhash::HashAlg::Sha224, [bor]k1, [bor]d1)) == "896fb1128abbdf196832107cd49df33f47b4b1169912ba4f53684b22"
+        and libhash::hmac_sha256([bor]k1, [bor]d1).to_hex() == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        and libhash::hmac_sha384([bor]k1, [bor]d1).to_hex() == "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6"
+        and libhash::hmac_sha512([bor]k1, [bor]d1).to_hex() == "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854");
+
+    var k2: vec[u8] = .str_bytes("Jefe");
+    var d2: vec[u8] = .str_bytes("what do ya want for nothing?");
+    bad = bad + expect_true("RFC 4231 Case 2 (224/256/384/512)",
+        libhash::hex_encode_bytes([bor]libhash::hmac_bytes(libhash::HashAlg::Sha224, [bor]k2, [bor]d2)) == "a30e01098bc6dbbf45690f3a7e9e6d0f8bbea2a39e6148008fd05e44"
+        and libhash::hmac_sha256([bor]k2, [bor]d2).to_hex() == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        and libhash::hmac_sha384([bor]k2, [bor]d2).to_hex() == "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+        and libhash::hmac_sha512([bor]k2, [bor]d2).to_hex() == "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737");
+
+    var k3: vec[u8] = make_repeat_byte(0xaa, 20);
+    var d3: vec[u8] = make_repeat_byte(0xdd, 50);
+    bad = bad + expect_true("RFC 4231 Case 3 (256/512)",
+        libhash::hmac_sha256([bor]k3, [bor]d3).to_hex() == "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
+        and libhash::hmac_sha512([bor]k3, [bor]d3).to_hex() == "fa73b0089d56a284efb0f0756c890be9b1b5dbdd8ee81a3655f83e33b2279d39bf3e848279a722c806b485a47e67c807b946a337bee8942674278859e13292fb");
+
+    var k4: vec[u8] = decode_hex_ok("0102030405060708090a0b0c0d0e0f10111213141516171819");
+    var d4: vec[u8] = make_repeat_byte(0xcd, 50);
+    bad = bad + expect_true("RFC 4231 Case 4 (256/384)",
+        libhash::hmac_sha256([bor]k4, [bor]d4).to_hex() == "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b"
+        and libhash::hmac_sha384([bor]k4, [bor]d4).to_hex() == "3e8a69b7783c25851933ab6290af6ca77a9981480850009cc5577c6e1f573b4e6801dd23c4a7d679ccf8a386c674cffb");
+
+    var k5: vec[u8] = make_repeat_byte(0x0c, 20);
+    var d5: vec[u8] = .str_bytes("Test With Truncation");
+    bad = bad + expect_true("RFC 4231 Case 5 (256)",
+        libhash::hmac_sha256([bor]k5, [bor]d5).to_hex() == "a3b6167473100ee06e0c796c2955552bfa6f7c0a6a8aef8b93f860aab0cd20c5");
+
+    var k6: vec[u8] = make_repeat_byte(0xaa, 131);
+    var d6: vec[u8] = .str_bytes("Test Using Larger Than Block-Size Key - Hash Key First");
+    bad = bad + expect_true("RFC 4231 Case 6 oversized 131B key (224/256/384/512)",
+        libhash::hex_encode_bytes([bor]libhash::hmac_bytes(libhash::HashAlg::Sha224, [bor]k6, [bor]d6)) == "95e9a0db962095adaebe9b2d6f0dbce2d499f112f2d2b7273fa6870e"
+        and libhash::hmac_sha256([bor]k6, [bor]d6).to_hex() == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        and libhash::hmac_sha384([bor]k6, [bor]d6).to_hex() == "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+        and libhash::hmac_sha512([bor]k6, [bor]d6).to_hex() == "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598");
+
+    var d7: vec[u8] = .str_bytes("This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.");
+    bad = bad + expect_true("RFC 4231 Case 7 oversized key & data (256/512)",
+        libhash::hmac_sha256([bor]k6, [bor]d7).to_hex() == "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2"
+        and libhash::hmac_sha512([bor]k6, [bor]d7).to_hex() == "e37b6a775dc87dbaa4dfa9f96e5e3ffddebd71f8867289865df5a32d20cdc944b6022cac3c4982b10d5eeb55c3e4de15134676fb6de0446065c97440fa8c6a58");
+
+    // RFC 2202 HMAC-SHA1, HMAC-MD5, STUN vector, and HMAC-SHA3-256.
+    var k_stun: vec[u8] = .str_bytes("key");
+    var d_stun: vec[u8] = .str_bytes("The quick brown fox jumps over the lazy dog");
+    var k1_md5: vec[u8] = make_repeat_byte(0x0b, 16);
+    var k6_sha1: vec[u8] = make_repeat_byte(0xaa, 80);
+    bad = bad + expect_true("RFC 2202 HMAC-SHA1 & STUN",
+        libhash::hmac_sha1([bor]k1, [bor]d1).to_hex() == "b617318655057264e28bc0b6fb378c8ef146be00"
+        and libhash::hmac_sha1([bor]k2, [bor]d2).to_hex() == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+        and libhash::hmac_sha1([bor]k6_sha1, [bor]d6).to_hex() == "aa4ae5e15272d00e95705637ce8a3b55ed402112"
+        and libhash::hmac_sha1([bor]k_stun, [bor]d_stun).to_hex() == "de7c9b85b8b78aa6bc8a7a36f70a90701c9db4d9");
+    bad = bad + expect_true("RFC 2202 HMAC-MD5 & HMAC-SHA3-256",
+        libhash::hmac_md5([bor]k1_md5, [bor]d1).to_hex() == "9294727a3638bb1c13f48ef8158bfc9d"
+        and libhash::hmac_md5([bor]k2, [bor]d2).to_hex() == "750c783e6ab0b503eaa86e310a5db738"
+        and libhash::hmac_sha3_256([bor]k2, [bor]d2).to_hex() == "c7d4072e788877ae3596bbb0da73b887c9171f93095b294ae857fbe2645e1ba5");
+
+    // Streaming HMAC lifecycle + constant-time verify pass & single-bit flip failure.
+    var[mut] hm: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha256, [bor]k2);
+    libhash::hmac_update_str([mut, bor]hm, "what do ya ");
+    var[mut] hmc: libhash::Hmac = libhash::hmac_clone([bor]hm);
+    libhash::hmac_update_str([mut, bor]hm, "want for nothing?");
+    libhash::hmac_update_str([mut, bor]hmc, "other");
+    var exp_tag: vec[u8] = decode_hex_ok("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    var bad_tag: vec[u8] = flip_byte_vec([bor]exp_tag, 31, 1);
+    bad = bad + expect_true("streaming hmac verify & clone",
+        libhash::hmac_verify([bor]hm, [bor]exp_tag)
+        and not libhash::hmac_verify([bor]hm, [bor]bad_tag)
+        and not libhash::hmac_verify([bor]hmc, [bor]exp_tag));
+
+    libhash::hmac_reset([mut, bor]hm);
+    libhash::hmac_update([mut, bor]hm, [bor]d2);
+    bad = bad + expect_true("hmac reset reuses precomputed pads",
+        libhash::hmac_verify([bor]hm, [bor]exp_tag));
+
+    var tag32: libhash::Digest32 = libhash::hmac_sha256([bor]k2, [bor]d2);
+    var bad32: libhash::Digest32 = libhash::digest32_from_bytes([bor]bad_tag) || on(_e) { libhash::digest32_zero() };
+    bad = bad + expect_true("hmac_verify_sha256 pass & single-bit flip",
+        libhash::hmac_verify_sha256([bor]k2, [bor]d2, [bor]tag32)
+        and not libhash::hmac_verify_sha256([bor]k2, [bor]d2, [bor]bad32));
+
+    // Streaming HMAC-BLAKE3 parity on both empty and non-empty messages.
+    var empty_msg: vec[u8] = {};
+    var abc_msg: vec[u8] = .str_bytes("abc");
+    var[mut] hb3: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Blake3, [bor]k2);
+    var b3_empty_stream: vec[u8] = libhash::hmac_finalize([bor]hb3);
+    var b3_empty_one: vec[u8] = libhash::hmac_bytes(libhash::HashAlg::Blake3, [bor]k2, [bor]empty_msg);
+    libhash::hmac_update([mut, bor]hb3, [bor]abc_msg);
+    var b3_abc_stream: vec[u8] = libhash::hmac_finalize([bor]hb3);
+    var b3_abc_one: vec[u8] = libhash::hmac_bytes(libhash::HashAlg::Blake3, [bor]k2, [bor]abc_msg);
+    bad = bad + expect_true("streaming hmac-blake3 matches one-shot on empty & non-empty",
+        libhash::ct_eq_bytes([bor]b3_empty_stream, [bor]b3_empty_one)
+        and libhash::ct_eq_bytes([bor]b3_abc_stream, [bor]b3_abc_one));
+
+    return bad;
+};
+
+pro[] test_rfc5869_and_quic_hkdf(): int = {
+    var[mut] bad: int = 0;
+    var empty: vec[u8] = {};
+
+    // RFC 5869 Case 1 (SHA-256).
+    var ikm1: vec[u8] = make_repeat_byte(0x0b, 22);
+    var salt1: vec[u8] = decode_hex_ok("000102030405060708090a0b0c");
+    var info1: vec[u8] = decode_hex_ok("f0f1f2f3f4f5f6f7f8f9");
+    var prk1: vec[u8] = libhash::hkdf_extract(libhash::HashAlg::Sha256, [bor]salt1, [bor]ikm1);
+    var okm1: vec[u8] = libhash::hkdf_expand(libhash::HashAlg::Sha256, [bor]prk1, [bor]info1, 42) || on(_e) { empty };
+    bad = bad + expect_true("RFC 5869 Case 1 (SHA-256)",
+        libhash::hex_encode_bytes([bor]prk1) == "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+        and libhash::hex_encode_bytes([bor]okm1) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
+
+    // RFC 5869 Case 2 (SHA-256, 80-byte inputs, 82-byte output).
+    var ikm2: vec[u8] = make_range_bytes(0x00, 80);
+    var salt2: vec[u8] = make_range_bytes(0x60, 80);
+    var info2: vec[u8] = make_range_bytes(0xb0, 80);
+    var okm2: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha256, [bor]salt2, [bor]ikm2, [bor]info2, 82) || on(_e) { empty };
+    bad = bad + expect_true("RFC 5869 Case 2 (SHA-256 80B inputs)",
+        libhash::hex_encode_bytes([bor]okm2) == "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87");
+
+    // RFC 5869 Case 3 (SHA-256, empty salt & info).
+    var prk3: vec[u8] = libhash::hkdf_extract(libhash::HashAlg::Sha256, [bor]empty, [bor]ikm1);
+    var[mut] okm3: vec[u8] = {};
+    var[mut] exp_into_ok: bol = true;
+    libhash::hkdf_expand_into(libhash::HashAlg::Sha256, [bor]prk3, [bor]empty, [mut, bor]okm3, 42) || on(_e) {
+        exp_into_ok = false;
+    };
+    bad = bad + expect_true("RFC 5869 Case 3 (SHA-256 empty salt/info + expand_into)",
+        exp_into_ok
+        and libhash::hex_encode_bytes([bor]prk3) == "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04"
+        and libhash::hex_encode_bytes([bor]okm3) == "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8");
+
+    // RFC 5869 Cases 4..7 (SHA-1).
+    var ikm4: vec[u8] = make_repeat_byte(0x0b, 11);
+    var okm4: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha1, [bor]salt1, [bor]ikm4, [bor]info1, 42) || on(_e) { empty };
+    var okm5: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha1, [bor]salt2, [bor]ikm2, [bor]info2, 82) || on(_e) { empty };
+    var okm6: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha1, [bor]empty, [bor]ikm1, [bor]empty, 42) || on(_e) { empty };
+    var ikm7: vec[u8] = make_repeat_byte(0x0c, 22);
+    var okm7: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha1, [bor]empty, [bor]ikm7, [bor]empty, 42) || on(_e) { empty };
+    bad = bad + expect_true("RFC 5869 Cases 4..7 (SHA-1)",
+        libhash::hex_encode_bytes([bor]okm4) == "085a01ea1b10f36933068b56efa5ad81a4f14b822f5b091568a9cdd4f155fda2c22e422478d305f3f896"
+        and libhash::hex_encode_bytes([bor]okm5) == "0bd770a74d1160f7c9f12cd5912a06ebff6adcae899d92191fe4305673ba2ffe8fa3f1a4e5ad79f3f334b3b202b2173c486ea37ce3d397ed034c7f9dfeb15c5e927336d0441f4c4300e2cff0d0900b52d3b4"
+        and libhash::hex_encode_bytes([bor]okm6) == "0ac1af7002b3d761d1e55298da9d0506b9ae52057220a306e07b6b87e8df21d0ea00033de03984d34918"
+        and libhash::hex_encode_bytes([bor]okm7) == "2c91117204d745f3500d636a62f64f0ab3bae548aa53d423b0d1f27ebba6f5e5673a081d70cce7acfc48");
+
+    // RFC 9001 QUIC v1 Initial key schedule via RFC 8446 HKDF-Expand-Label.
+    var q_salt: vec[u8] = decode_hex_ok("38762cf7f55934b34d179ae6a4c80cadccbb7f0a");
+    var q_dcid: vec[u8] = decode_hex_ok("8394c8f03e515708");
+    var init_sec: vec[u8] = libhash::hkdf_extract(libhash::HashAlg::Sha256, [bor]q_salt, [bor]q_dcid);
+    var cli_sec: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]init_sec, "client in", [bor]empty, 32) || on(_e) { empty };
+    var cli_key: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]cli_sec, "quic key", [bor]empty, 16) || on(_e) { empty };
+    var cli_iv: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]cli_sec, "quic iv", [bor]empty, 12) || on(_e) { empty };
+    var cli_hp: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]cli_sec, "quic hp", [bor]empty, 16) || on(_e) { empty };
+    bad = bad + expect_true("RFC 9001 QUIC v1 Initial secret & labels",
+        libhash::hex_encode_bytes([bor]init_sec) == "7db5df06e7a69e432496adedb00851923595221596ae2ae9fb8115c1e9ed0a44"
+        and libhash::hex_encode_bytes([bor]cli_sec) == "c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea"
+        and libhash::hex_encode_bytes([bor]cli_key) == "1f369613dd76d5467730efcbe3b1a22d"
+        and libhash::hex_encode_bytes([bor]cli_iv) == "fa044b2f42a3fd3b46fb255c"
+        and libhash::hex_encode_bytes([bor]cli_hp) == "9f50449e04a0e810283a1e9933adedd2");
+
+    // HKDF error paths: OutputTooLong, negative length, and label bounds.
+    var[mut] err_too_long: bol = false;
+    var _e1: vec[u8] = libhash::hkdf_expand(libhash::HashAlg::Sha256, [bor]prk1, [bor]empty, 8161) || on(e) {
+        when(e) { is(libhash::HashError::OutputTooLong(n)) { err_too_long = (n == 8161); } * {} };
+        empty
+    };
+    var[mut] err_neg: bol = false;
+    var _e2: vec[u8] = libhash::hkdf_expand(libhash::HashAlg::Sha256, [bor]prk1, [bor]empty, 0 - 1) || on(e) {
+        when(e) { is(libhash::HashError::InvalidLength(n)) { err_neg = (n == (0 - 1)); } * {} };
+        empty
+    };
+    var[mut] err_lbl_out: bol = false;
+    var _e3: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]init_sec, "x", [bor]empty, 65536) || on(e) {
+        when(e) { is(libhash::HashError::OutputTooLong(n)) { err_lbl_out = (n == 65536); } * {} };
+        empty
+    };
+    var big_ctx: vec[u8] = make_repeat_byte(1, 256);
+    var[mut] err_ctx_len: bol = false;
+    var _e4: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]init_sec, "x", [bor]big_ctx, 16) || on(e) {
+        when(e) { is(libhash::HashError::InvalidLength(n)) { err_ctx_len = (n == 256); } * {} };
+        empty
+    };
+    bad = bad + expect_true("hkdf error paths (OutputTooLong, neg len, label/context bounds)",
+        err_too_long and err_neg and err_lbl_out and err_ctx_len);
+
+    return bad;
+};
+
+pro[] test_any_hasher_and_file_streaming(): int = {
+    var[mut] bad: int = 0;
+
+    // AnyHasher dynamic dispatch across representative algorithms.
+    var[mut] a256: libhash::AnyHasher = libhash::any_hasher_new(libhash::HashAlg::Sha256);
+    libhash::any_hasher_update_str([mut, bor]a256, "ab");
+    libhash::any_hasher_update_str([mut, bor]a256, "c");
+    var[mut] ab3: libhash::AnyHasher = libhash::any_hasher_new(libhash::HashAlg::Blake3);
+    libhash::any_hasher_update_str([mut, bor]ab3, "abc");
+    bad = bad + expect_true("AnyHasher dispatch matches direct hashers",
+        libhash::any_hasher_finalize_hex([bor]a256) == libhash::sha256_hex("abc")
+        and libhash::any_hasher_finalize_hex([bor]ab3) == libhash::blake3_hex("abc")
+        and libhash::hash_hex(libhash::HashAlg::Sha3_256, "abc") == libhash::sha3_256_hex("abc"));
+
+    // File hashing on a temporary file > 64 KiB (tests multi-chunk streaming) + missing file IoError.
+    var tmp_path: str = .temp_file_in("/tmp", "libhash-test-");
+    var payload: vec[u8] = make_b3_input(70000);
+    var _wr: int = .write_bytes(tmp_path, [bor]payload);
+    var[mut] f_ok: bol = true;
+    var f256: libhash::Digest32 = libhash::sha256_file(tmp_path) || on(_e) {
+        f_ok = false;
+        libhash::digest32_zero()
+    };
+    var fb3: libhash::Digest32 = libhash::blake3_file(tmp_path) || on(_e) {
+        f_ok = false;
+        libhash::digest32_zero()
+    };
+    var f512: libhash::Digest64 = libhash::sha512_file(tmp_path) || on(_e) {
+        f_ok = false;
+        libhash::digest64_zero()
+    };
+    var _rm: int = .remove_file(tmp_path);
+    bad = bad + expect_true("sha256_file/sha512_file/blake3_file >64KiB match memory hash",
+        f_ok
+        and f256.to_hex() == libhash::sha256([bor]payload).to_hex()
+        and fb3.to_hex() == libhash::blake3([bor]payload).to_hex()
+        and f512.to_hex() == libhash::sha512([bor]payload).to_hex());
+
+    var[mut] io_err_ok: bol = false;
+    var _fm: libhash::Digest32 = libhash::sha256_file("/tmp/libhash-definitely-does-not-exist-987654321") || on(e) {
+        when(e) { is(libhash::HashError::IoError(_s)) { io_err_ok = true; } * {} };
+        libhash::digest32_zero()
+    };
+    bad = bad + expect_true("sha256_file missing path reports IoError", io_err_ok);
+
+    return bad;
+};
+
+pro[] run_hmac_hkdf_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_rfc4231_and_rfc2202_hmac();
+    bad = bad + test_rfc5869_and_quic_hkdf();
+    bad = bad + test_any_hasher_and_file_streaming();
+    return bad;
+};

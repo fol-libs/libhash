@@ -1,0 +1,211 @@
+// RFC 2104 streaming and one-shot HMAC over any HashAlg with constant-time verification.
+
+typ[exp] Hmac: rec = {
+    alg: HashAlg,
+    inner: AnyHasher,
+    outer_init: AnyHasher,
+    inner_init: AnyHasher,
+};
+
+fun hmac_key_block(alg: HashAlg, key[bor]: vec[u8]): vec[u8] = {
+    var b: int = alg_block_size(alg);
+    var[mut] kbuf: vec[u8] = {};
+    kbuf.reserve(b);
+    var klen: int = .len(key);
+    if (klen > b) {
+        var hk: vec[u8] = hash_bytes(alg, key);
+        var hlen: int = .len(hk);
+        var[mut] i: int = 0;
+        while (i < hlen) {
+            kbuf.push(hk[i]);
+            i = i + 1;
+        };
+    } else {
+        var[mut] i: int = 0;
+        while (i < klen) {
+            kbuf.push(key[i]);
+            i = i + 1;
+        };
+    };
+    while (.len(kbuf) < b) {
+        kbuf.push(0);
+    };
+    return kbuf;
+};
+
+fun hmac_xor_block(kbuf[bor]: vec[u8], pad_byte: int): vec[u8] = {
+    var b: int = .len(kbuf);
+    var[mut] out: vec[u8] = {};
+    out.reserve(b);
+    var[mut] i: int = 0;
+    while (i < b) {
+        out.push(bits::to_u8(.bit_xor(bits::from_u8(kbuf[i]), pad_byte)));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] hmac_new(alg: HashAlg, key[bor]: vec[u8]): Hmac = {
+    var[mut] kbuf: vec[u8] = hmac_key_block(alg, key);
+    var[mut] ipad: vec[u8] = hmac_xor_block([bor]kbuf, 0x36);
+    var[mut] opad: vec[u8] = hmac_xor_block([bor]kbuf, 0x5C);
+    var inner_init: AnyHasher = any_hasher_from_block(alg, [bor]ipad);
+    var outer_init: AnyHasher = any_hasher_from_block(alg, [bor]opad);
+    var inner_cur: AnyHasher = any_hasher_clone([bor]inner_init);
+    var b: int = .len(kbuf);
+    var[mut] i: int = 0;
+    while (i < b) {
+        kbuf[i] = 0;
+        ipad[i] = 0;
+        opad[i] = 0;
+        i = i + 1;
+    };
+    return {
+        alg = alg,
+        inner = inner_cur,
+        outer_init = outer_init,
+        inner_init = inner_init,
+    };
+};
+
+pro[exp] hmac_update_slice(m[mut, bor]: Hmac, data[bor]: vec[u8], start: int, len: int): non = {
+    any_hasher_update_slice([mut, bor]m.inner, data, start, len);
+    return;
+};
+
+pro[exp] hmac_update(m[mut, bor]: Hmac, data[bor]: vec[u8]): non = {
+    any_hasher_update([mut, bor]m.inner, data);
+    return;
+};
+
+pro[exp] hmac_update_str(m[mut, bor]: Hmac, text: str): non = {
+    any_hasher_update_str([mut, bor]m.inner, text);
+    return;
+};
+
+fun[exp] hmac_finalize(m[bor]: Hmac): vec[u8] = {
+    var inner_dig: vec[u8] = any_hasher_finalize([bor]m.inner);
+    return any_hasher_finish_short([bor]m.outer_init, [bor]inner_dig);
+};
+
+fun[exp] hmac_finalize_hex(m[bor]: Hmac): str = {
+    var tag: vec[u8] = hmac_finalize(m);
+    return hex_encode_bytes([bor]tag);
+};
+
+fun[exp] hmac_verify(m[bor]: Hmac, expected[bor]: vec[u8]): bol = {
+    var actual: vec[u8] = hmac_finalize(m);
+    return ct_eq_bytes([bor]actual, expected);
+};
+
+pro[exp] hmac_reset(m[mut, bor]: Hmac): non = {
+    m.inner = any_hasher_clone([bor]m.inner_init);
+    return;
+};
+
+fun[exp] hmac_clone(m[bor]: Hmac): Hmac = {
+    return {
+        alg = m.alg,
+        inner = any_hasher_clone([bor]m.inner),
+        outer_init = any_hasher_clone([bor]m.outer_init),
+        inner_init = any_hasher_clone([bor]m.inner_init),
+    };
+};
+
+// One-shot generic and fixed-size HMAC routines.
+fun[exp] hmac_bytes(alg: HashAlg, key[bor]: vec[u8], msg[bor]: vec[u8]): vec[u8] = {
+    var[mut] kbuf: vec[u8] = hmac_key_block(alg, key);
+    var b: int = .len(kbuf);
+    var mlen: int = .len(msg);
+    var[mut] in_buf: vec[u8] = {};
+    in_buf.reserve(b + mlen);
+    var[mut] i: int = 0;
+    while (i < b) {
+        in_buf.push(bits::to_u8(.bit_xor(bits::from_u8(kbuf[i]), 0x36)));
+        i = i + 1;
+    };
+    var[mut] j: int = 0;
+    while (j < mlen) {
+        in_buf.push(msg[j]);
+        j = j + 1;
+    };
+    var inner_dig: vec[u8] = hash_bytes(alg, [bor]in_buf);
+    var hlen: int = .len(inner_dig);
+    var[mut] out_buf: vec[u8] = {};
+    out_buf.reserve(b + hlen);
+    i = 0;
+    while (i < b) {
+        out_buf.push(bits::to_u8(.bit_xor(bits::from_u8(kbuf[i]), 0x5C)));
+        i = i + 1;
+    };
+    j = 0;
+    while (j < hlen) {
+        out_buf.push(inner_dig[j]);
+        j = j + 1;
+    };
+    var tag: vec[u8] = hash_bytes(alg, [bor]out_buf);
+    i = 0;
+    while (i < b) {
+        kbuf[i] = 0;
+        in_buf[i] = 0;
+        out_buf[i] = 0;
+        i = i + 1;
+    };
+    return tag;
+};
+
+fun[exp] hmac_sha256(key[bor]: vec[u8], msg[bor]: vec[u8]): Digest32 = {
+    var tag: vec[u8] = hmac_bytes(HashAlg::Sha256, key, msg);
+    return digest32_from_bytes([bor]tag) || on(_e) { digest32_zero() };
+};
+
+fun[exp] hmac_sha384(key[bor]: vec[u8], msg[bor]: vec[u8]): Digest48 = {
+    var tag: vec[u8] = hmac_bytes(HashAlg::Sha384, key, msg);
+    return digest48_from_bytes([bor]tag) || on(_e) { digest48_zero() };
+};
+
+fun[exp] hmac_sha512(key[bor]: vec[u8], msg[bor]: vec[u8]): Digest64 = {
+    var tag: vec[u8] = hmac_bytes(HashAlg::Sha512, key, msg);
+    return digest64_from_bytes([bor]tag) || on(_e) { digest64_zero() };
+};
+
+fun[exp] hmac_sha1(key[bor]: vec[u8], msg[bor]: vec[u8]): Digest20 = {
+    var tag: vec[u8] = hmac_bytes(HashAlg::Sha1, key, msg);
+    return digest20_from_bytes([bor]tag) || on(_e) { digest20_zero() };
+};
+
+fun[exp] hmac_md5(key[bor]: vec[u8], msg[bor]: vec[u8]): Digest16 = {
+    var tag: vec[u8] = hmac_bytes(HashAlg::Md5, key, msg);
+    return digest16_from_bytes([bor]tag) || on(_e) { digest16_zero() };
+};
+
+fun[exp] hmac_sha3_256(key[bor]: vec[u8], msg[bor]: vec[u8]): Digest32 = {
+    var tag: vec[u8] = hmac_bytes(HashAlg::Sha3_256, key, msg);
+    return digest32_from_bytes([bor]tag) || on(_e) { digest32_zero() };
+};
+
+// Constant-time fixed-size HMAC verifiers.
+fun[exp] hmac_verify_sha256(key[bor]: vec[u8], msg[bor]: vec[u8], tag[bor]: Digest32): bol = {
+    var calc: Digest32 = hmac_sha256(key, msg);
+    return ct_eq_32([bor]calc, tag);
+};
+
+fun[exp] hmac_verify_sha384(key[bor]: vec[u8], msg[bor]: vec[u8], tag[bor]: Digest48): bol = {
+    var calc: Digest48 = hmac_sha384(key, msg);
+    return ct_eq_48([bor]calc, tag);
+};
+
+fun[exp] hmac_verify_sha512(key[bor]: vec[u8], msg[bor]: vec[u8], tag[bor]: Digest64): bol = {
+    var calc: Digest64 = hmac_sha512(key, msg);
+    return ct_eq_64([bor]calc, tag);
+};
+
+fun[exp] hmac_verify_sha1(key[bor]: vec[u8], msg[bor]: vec[u8], tag[bor]: Digest20): bol = {
+    var calc: Digest20 = hmac_sha1(key, msg);
+    return ct_eq_20([bor]calc, tag);
+};
+
+fun[exp] hmac_verify_sha3_256(key[bor]: vec[u8], msg[bor]: vec[u8], tag[bor]: Digest32): bol = {
+    var calc: Digest32 = hmac_sha3_256(key, msg);
+    return ct_eq_32([bor]calc, tag);
+};
