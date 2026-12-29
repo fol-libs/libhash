@@ -1,0 +1,137 @@
+// Constant-time byte and digest comparisons backed by .bytes_equal_ct, plus buffer zeroization.
+
+fun[exp] ct_eq_bytes(a[bor]: vec[u8], b[bor]: vec[u8]): bol = {
+    return .bytes_equal_ct(bits::encode_hex_ct(a), bits::encode_hex_ct(b));
+};
+
+fun[exp] ct_eq_16(a[bor]: Digest16, b[bor]: Digest16): bol = {
+    var[mut] ha: vec[u8] = {};
+    var[mut] hb: vec[u8] = {};
+    ha.reserve(32);
+    hb.reserve(32);
+    var[mut] i: int = 0;
+    while (i < 16) {
+        var va: int = bits::from_u8(a.bytes[i]);
+        var vb: int = bits::from_u8(b.bytes[i]);
+        ha.push(bits::hex_nibble_lower_ct(.ushr(va, 4)));
+        ha.push(bits::hex_nibble_lower_ct(.bit_and(va, 15)));
+        hb.push(bits::hex_nibble_lower_ct(.ushr(vb, 4)));
+        hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
+        i = i + 1;
+    };
+    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+};
+
+fun[exp] ct_eq_20(a[bor]: Digest20, b[bor]: Digest20): bol = {
+    var[mut] ha: vec[u8] = {};
+    var[mut] hb: vec[u8] = {};
+    ha.reserve(40);
+    hb.reserve(40);
+    var[mut] i: int = 0;
+    while (i < 20) {
+        var va: int = bits::from_u8(a.bytes[i]);
+        var vb: int = bits::from_u8(b.bytes[i]);
+        ha.push(bits::hex_nibble_lower_ct(.ushr(va, 4)));
+        ha.push(bits::hex_nibble_lower_ct(.bit_and(va, 15)));
+        hb.push(bits::hex_nibble_lower_ct(.ushr(vb, 4)));
+        hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
+        i = i + 1;
+    };
+    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+};
+
+fun[exp] ct_eq_28(a[bor]: Digest28, b[bor]: Digest28): bol = {
+    var[mut] ha: vec[u8] = {};
+    var[mut] hb: vec[u8] = {};
+    ha.reserve(56);
+    hb.reserve(56);
+    var[mut] i: int = 0;
+    while (i < 28) {
+        var va: int = bits::from_u8(a.bytes[i]);
+        var vb: int = bits::from_u8(b.bytes[i]);
+        ha.push(bits::hex_nibble_lower_ct(.ushr(va, 4)));
+        ha.push(bits::hex_nibble_lower_ct(.bit_and(va, 15)));
+        hb.push(bits::hex_nibble_lower_ct(.ushr(vb, 4)));
+        hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
+        i = i + 1;
+    };
+    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+};
+
+fun[exp] ct_eq_32(a[bor]: Digest32, b[bor]: Digest32): bol = {
+    var[mut] ha: vec[u8] = {};
+    var[mut] hb: vec[u8] = {};
+    ha.reserve(64);
+    hb.reserve(64);
+    var[mut] i: int = 0;
+    while (i < 32) {
+        var va: int = bits::from_u8(a.bytes[i]);
+        var vb: int = bits::from_u8(b.bytes[i]);
+        ha.push(bits::hex_nibble_lower_ct(.ushr(va, 4)));
+        ha.push(bits::hex_nibble_lower_ct(.bit_and(va, 15)));
+        hb.push(bits::hex_nibble_lower_ct(.ushr(vb, 4)));
+        hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
+        i = i + 1;
+    };
+    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+};
+
+fun[exp] ct_eq_48(a[bor]: Digest48, b[bor]: Digest48): bol = {
+    var[mut] ha: vec[u8] = {};
+    var[mut] hb: vec[u8] = {};
+    ha.reserve(96);
+    hb.reserve(96);
+    var[mut] i: int = 0;
+    while (i < 48) {
+        var va: int = bits::from_u8(a.bytes[i]);
+        var vb: int = bits::from_u8(b.bytes[i]);
+        ha.push(bits::hex_nibble_lower_ct(.ushr(va, 4)));
+        ha.push(bits::hex_nibble_lower_ct(.bit_and(va, 15)));
+        hb.push(bits::hex_nibble_lower_ct(.ushr(vb, 4)));
+        hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
+        i = i + 1;
+    };
+    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+};
+
+fun[exp] ct_eq_64(a[bor]: Digest64, b[bor]: Digest64): bol = {
+    var[mut] ha: vec[u8] = {};
+    var[mut] hb: vec[u8] = {};
+    ha.reserve(128);
+    hb.reserve(128);
+    var[mut] i: int = 0;
+    while (i < 64) {
+        var va: int = bits::from_u8(a.bytes[i]);
+        var vb: int = bits::from_u8(b.bytes[i]);
+        ha.push(bits::hex_nibble_lower_ct(.ushr(va, 4)));
+        ha.push(bits::hex_nibble_lower_ct(.bit_and(va, 15)));
+        hb.push(bits::hex_nibble_lower_ct(.ushr(vb, 4)));
+        hb.push(bits::hex_nibble_lower_ct(.bit_and(vb, 15)));
+        i = i + 1;
+    };
+    return .bytes_equal_ct(.str_from_bytes(ha), .str_from_bytes(hb));
+};
+
+fun[exp] ct_eq_hex(a: str, b: str): bol = {
+    var da: opt[vec[u8]] = bits::decode_hex(a);
+    var db: opt[vec[u8]] = bits::decode_hex(b);
+    when(da) {
+        on(ba) {
+            when(db) {
+                on(bb) { return ct_eq_bytes([bor]ba, [bor]bb); }
+                * { return false; }
+            };
+        }
+        * { return false; }
+    };
+};
+
+pro[exp] zeroize_bytes(buf[mut, bor]: vec[u8]): non = {
+    var n: int = .len(buf);
+    var[mut] i: int = 0;
+    while (i < n) {
+        buf[i] = 0;
+        i = i + 1;
+    };
+    return;
+};

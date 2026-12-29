@@ -1,0 +1,303 @@
+// Tests for bit helpers, constant tables, hex codecs, constant-time equality, and error variants.
+
+fun make_seq_bytes(n: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        out.push(libhash::bits::to_u8((i * 17) + 3));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun flip_byte_vec(src[bor]: vec[u8], idx: int, mask: int): vec[u8] = {
+    var n: int = .len(src);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (i == idx) {
+            out.push(libhash::bits::to_u8(.bit_xor(libhash::bits::from_u8(src[i]), mask)));
+        } else {
+            out.push(src[i]);
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[] test_bits_and_endian(): int = {
+    var[mut] bad: int = 0;
+
+    // 32-bit wrapping arithmetic and rotations.
+    bad = bad + expect_true("add32 wraps around 2^32", libhash::bits::add32(0xFFFFFFFF, 2) == 1);
+    bad = bad + expect_true("sub32 wraps around 0", libhash::bits::sub32(0, 1) == 0xFFFFFFFF);
+    bad = bad + expect_true("mul32 wraps mod 2^32", libhash::bits::mul32(0x10001, 0x10001) == 0x00020001);
+    bad = bad + expect_true("not32 masks high bits", libhash::bits::not32(0) == 0xFFFFFFFF and libhash::bits::not32(0xF0F0F0F0) == 0x0F0F0F0F);
+    bad = bad + expect_true("rotl32 4 bits", libhash::bits::rotl32(0x12345678, 4) == 0x23456781);
+    bad = bad + expect_true("rotr32 4 bits", libhash::bits::rotr32(0x12345678, 4) == 0x81234567);
+    bad = bad + expect_true("rotl32/rotr32 by 0", libhash::bits::rotl32(0x89ABCDEF, 0) == 0x89ABCDEF and libhash::bits::rotr32(0x89ABCDEF, 0) == 0x89ABCDEF);
+
+    // 64-bit construction, rotations, and umul128.
+    var hi_bit: int = libhash::bits::u64_pair(0x80000000, 0x00000001);
+    bad = bad + expect_true("u64_pair high bit hex", libhash::bits::u64_to_hex(hi_bit) == "8000000000000001");
+    bad = bad + expect_true("rotl64 by 1", libhash::bits::u64_to_hex(libhash::bits::rotl64(hi_bit, 1)) == "0000000000000003");
+    bad = bad + expect_true("rotr64 by 1", libhash::bits::u64_to_hex(libhash::bits::rotr64(hi_bit, 1)) == "c000000000000000");
+
+    var max64: int = libhash::bits::u64_pair(0xFFFFFFFF, 0xFFFFFFFF);
+    var p_max: libhash::Hash128 = libhash::umul128(max64, max64);
+    bad = bad + expect_true("umul128 max*max", p_max.to_hex() == "fffffffffffffffe0000000000000001");
+    var a128: int = libhash::bits::u64_pair(0x01234567, 0x89ABCDEF);
+    var b128: int = libhash::bits::u64_pair(0xFEDCBA98, 0x76543210);
+    var p_ab: libhash::Hash128 = libhash::umul128(a128, b128);
+    bad = bad + expect_true("umul128 cross check", p_ab.to_hex() == "0121fa00ad77d7422236d88fe5618cf0");
+
+    // Endian push/read/write round-trips.
+    var[mut] eb: vec[u8] = {};
+    libhash::bits::push_be32([mut, bor]eb, 0x12345678);
+    libhash::bits::push_le32([mut, bor]eb, 0x12345678);
+    libhash::bits::push_be64([mut, bor]eb, a128);
+    libhash::bits::push_le64([mut, bor]eb, a128);
+    bad = bad + expect_true("read_be32 matches push_be32", libhash::bits::read_be32([bor]eb, 0) == 0x12345678);
+    bad = bad + expect_true("read_le32 matches push_le32", libhash::bits::read_le32([bor]eb, 4) == 0x12345678);
+    bad = bad + expect_true("read_be64 matches push_be64", libhash::bits::read_be64([bor]eb, 8) == a128);
+    bad = bad + expect_true("read_le64 matches push_le64", libhash::bits::read_le64([bor]eb, 16) == a128);
+    bad = bad + expect_true("bswap32 and bswap64", libhash::bits::bswap32(0x12345678) == 0x78563412 and libhash::bits::u64_to_hex(libhash::bits::bswap64(a128)) == "efcdab8967452301");
+
+    libhash::bits::write_be64([mut, bor]eb, 8, b128);
+    libhash::bits::write_le64([mut, bor]eb, 16, b128);
+    bad = bad + expect_true("write_be64/write_le64 in place", libhash::bits::read_be64([bor]eb, 8) == b128 and libhash::bits::read_le64([bor]eb, 16) == b128);
+
+    return bad;
+};
+
+pro[] test_tables(): int = {
+    var[mut] bad: int = 0;
+
+    var k256: arr[int, 64] = libhash::tables::sha256_k();
+    bad = bad + expect_true("sha256_k endpoints", k256[0] == 0x428a2f98 and k256[63] == 0xc67178f2);
+
+    var k512: arr[int, 80] = libhash::tables::sha512_k();
+    bad = bad + expect_true("sha512_k[0] exact hex", libhash::bits::u64_to_hex(k512[0]) == "428a2f98d728ae22");
+    bad = bad + expect_true("sha512_k[2] high-bit hex", libhash::bits::u64_to_hex(k512[2]) == "b5c0fbcfec4d3b2f");
+    bad = bad + expect_true("sha512_k[79] exact hex", libhash::bits::u64_to_hex(k512[79]) == "6c44198c4a475817");
+
+    var rc: arr[int, 24] = libhash::tables::keccak_rc();
+    bad = bad + expect_true("keccak_rc[0] and [23]", libhash::bits::u64_to_hex(rc[0]) == "0000000000000001" and libhash::bits::u64_to_hex(rc[23]) == "8000000080008008");
+
+    var rho: arr[int, 24] = libhash::tables::keccak_rho();
+    var pi: arr[int, 24] = libhash::tables::keccak_pi();
+    bad = bad + expect_true("keccak_rho/pi endpoints", rho[0] == 1 and rho[23] == 44 and pi[0] == 10 and pi[23] == 1);
+
+    var sec: arr[u8, 192] = libhash::tables::xxh3_default_secret();
+    bad = bad + expect_true("xxh3_default_secret endpoints", libhash::bits::from_u8(sec[0]) == 0xb8 and libhash::bits::from_u8(sec[191]) == 0x7e);
+
+    return bad;
+};
+
+pro[] test_hex_and_digests(): int = {
+    var[mut] bad: int = 0;
+
+    var raw: vec[u8] = { 0x00, 0x0f, 0xab, 0xcd, 0xef, 0x42 };
+    var lo: str = libhash::hex_encode_bytes([bor]raw);
+    var up: str = libhash::hex_encode_bytes_upper([bor]raw);
+    bad = bad + expect_true("hex_encode lower/upper", lo == "000fabcdef42" and up == "000FABCDEF42");
+
+    var[mut] wb: vec[u8] = {};
+    libhash::write_hex_bytes([mut, bor]wb, [bor]raw, false);
+    bad = bad + expect_true("write_hex_bytes matches encode", .str_from_bytes(wb) == lo);
+
+    var empty_u8: vec[u8] = {};
+    var[mut] dec_ok: bol = false;
+    var dec_res: vec[u8] = libhash::hex_decode_bytes("000fABcdEf42") || on(_e) { empty_u8 };
+    dec_ok = libhash::ct_eq_bytes([bor]dec_res, [bor]raw);
+    bad = bad + expect_true("hex_decode mixed case round-trip", dec_ok);
+
+    // Invalid hex rejection: odd length, non-hex char, punctuation.
+    var[mut] err_odd: bol = false;
+    var _r1: vec[u8] = libhash::hex_decode_bytes("abc") || on(e) {
+        when(e) { is(libhash::HashError::InvalidHex) { err_odd = true; } * {} };
+        empty_u8
+    };
+    var[mut] err_badchar: bol = false;
+    var _r2: vec[u8] = libhash::hex_decode_bytes("0g") || on(e) {
+        when(e) { is(libhash::HashError::InvalidHex) { err_badchar = true; } * {} };
+        empty_u8
+    };
+    var[mut] err_punct: bol = false;
+    var _r3: vec[u8] = libhash::hex_decode_bytes("/:") || on(e) {
+        when(e) { is(libhash::HashError::InvalidHex) { err_punct = true; } * {} };
+        empty_u8
+    };
+    bad = bad + expect_true("hex_decode rejects odd/non-hex/punct", err_odd and err_badchar and err_punct);
+
+    // Digest32 round-trip and wrong-length error.
+    var b32: vec[u8] = make_seq_bytes(32);
+    var[mut] d32_ok: bol = true;
+    var d32: libhash::Digest32 = libhash::digest32_from_bytes([bor]b32) || on(_e) {
+        d32_ok = false;
+        libhash::digest32_zero()
+    };
+    var h32: str = d32.to_hex();
+    var h32_up: str = d32.to_hex_upper();
+    var d32_back: libhash::Digest32 = libhash::digest32_from_hex(h32_up) || on(_e) {
+        d32_ok = false;
+        d32
+    };
+    var v32: vec[u8] = d32.to_vec();
+    bad = bad + expect_true("Digest32 hex/vec round-trip", d32_ok and .len(h32) == 64 and libhash::ct_eq_32([bor]d32, [bor]d32_back) and libhash::ct_eq_bytes([bor]v32, [bor]b32));
+
+    var[mut] bad_len_val: int = 0;
+    var _d_bad: libhash::Digest32 = libhash::digest32_from_hex("001122") || on(e) {
+        when(e) { is(libhash::HashError::InvalidLength(n)) { bad_len_val = n; } * {} };
+        d32
+    };
+    bad = bad + expect_true("digest32_from_hex wrong length reports InvalidLength(3)", bad_len_val == 3);
+
+    return bad;
+};
+
+pro[] test_ct_and_zeroize(): int = {
+    var[mut] bad: int = 0;
+
+    // Constant-time checks across all 6 digest sizes (identical, first/mid/last bit flip).
+    var v16: vec[u8] = make_seq_bytes(16);
+    var d16: libhash::Digest16 = libhash::digest16_from_bytes([bor]v16) || on(_e) { libhash::digest16_zero() };
+    var v16_f: vec[u8] = flip_byte_vec([bor]v16, 0, 1);
+    var v16_m: vec[u8] = flip_byte_vec([bor]v16, 8, 16);
+    var v16_l: vec[u8] = flip_byte_vec([bor]v16, 15, 128);
+    var d16_f: libhash::Digest16 = libhash::digest16_from_bytes([bor]v16_f) || on(_e) { d16 };
+    var d16_m: libhash::Digest16 = libhash::digest16_from_bytes([bor]v16_m) || on(_e) { d16 };
+    var d16_l: libhash::Digest16 = libhash::digest16_from_bytes([bor]v16_l) || on(_e) { d16 };
+    bad = bad + expect_true("ct_eq_16 equal and single-bit flips",
+        libhash::ct_eq_16([bor]d16, [bor]d16)
+        and not libhash::ct_eq_16([bor]d16, [bor]d16_f)
+        and not libhash::ct_eq_16([bor]d16, [bor]d16_m)
+        and not libhash::ct_eq_16([bor]d16, [bor]d16_l));
+
+    var v20: vec[u8] = make_seq_bytes(20);
+    var d20: libhash::Digest20 = libhash::digest20_from_bytes([bor]v20) || on(_e) { libhash::digest20_zero() };
+    var v20_l: vec[u8] = flip_byte_vec([bor]v20, 19, 1);
+    var d20_l: libhash::Digest20 = libhash::digest20_from_bytes([bor]v20_l) || on(_e) { d20 };
+    bad = bad + expect_true("ct_eq_20", libhash::ct_eq_20([bor]d20, [bor]d20) and not libhash::ct_eq_20([bor]d20, [bor]d20_l));
+
+    var v28: vec[u8] = make_seq_bytes(28);
+    var d28: libhash::Digest28 = libhash::digest28_from_bytes([bor]v28) || on(_e) { libhash::digest28_zero() };
+    var v28_m: vec[u8] = flip_byte_vec([bor]v28, 14, 1);
+    var d28_m: libhash::Digest28 = libhash::digest28_from_bytes([bor]v28_m) || on(_e) { d28 };
+    bad = bad + expect_true("ct_eq_28", libhash::ct_eq_28([bor]d28, [bor]d28) and not libhash::ct_eq_28([bor]d28, [bor]d28_m));
+
+    var v32: vec[u8] = make_seq_bytes(32);
+    var d32: libhash::Digest32 = libhash::digest32_from_bytes([bor]v32) || on(_e) { libhash::digest32_zero() };
+    var v32_f: vec[u8] = flip_byte_vec([bor]v32, 0, 1);
+    var v32_m: vec[u8] = flip_byte_vec([bor]v32, 16, 1);
+    var v32_l: vec[u8] = flip_byte_vec([bor]v32, 31, 1);
+    var d32_f: libhash::Digest32 = libhash::digest32_from_bytes([bor]v32_f) || on(_e) { d32 };
+    var d32_m: libhash::Digest32 = libhash::digest32_from_bytes([bor]v32_m) || on(_e) { d32 };
+    var d32_l: libhash::Digest32 = libhash::digest32_from_bytes([bor]v32_l) || on(_e) { d32 };
+    bad = bad + expect_true("ct_eq_32 equal and flips",
+        libhash::ct_eq_32([bor]d32, [bor]d32)
+        and not libhash::ct_eq_32([bor]d32, [bor]d32_f)
+        and not libhash::ct_eq_32([bor]d32, [bor]d32_m)
+        and not libhash::ct_eq_32([bor]d32, [bor]d32_l));
+
+    var v48: vec[u8] = make_seq_bytes(48);
+    var d48: libhash::Digest48 = libhash::digest48_from_bytes([bor]v48) || on(_e) { libhash::digest48_zero() };
+    var v48_l: vec[u8] = flip_byte_vec([bor]v48, 47, 1);
+    var d48_l: libhash::Digest48 = libhash::digest48_from_bytes([bor]v48_l) || on(_e) { d48 };
+    bad = bad + expect_true("ct_eq_48", libhash::ct_eq_48([bor]d48, [bor]d48) and not libhash::ct_eq_48([bor]d48, [bor]d48_l));
+
+    var v64: vec[u8] = make_seq_bytes(64);
+    var d64: libhash::Digest64 = libhash::digest64_from_bytes([bor]v64) || on(_e) { libhash::digest64_zero() };
+    var v64_l: vec[u8] = flip_byte_vec([bor]v64, 63, 1);
+    var d64_l: libhash::Digest64 = libhash::digest64_from_bytes([bor]v64_l) || on(_e) { d64 };
+    bad = bad + expect_true("ct_eq_64", libhash::ct_eq_64([bor]d64, [bor]d64) and not libhash::ct_eq_64([bor]d64, [bor]d64_l));
+
+    // ct_eq_bytes length mismatch, non-UTF8 byte distinction, and ct_eq_hex.
+    var raw_hi_a: vec[u8] = { 0x80, 0xFF, 0x00 };
+    var raw_hi_b: vec[u8] = { 0x81, 0xFF, 0x00 };
+    var[mut] nib_ok: bol = true;
+    var[mut] ni: int = 0;
+    while (ni < 16) {
+        if (libhash::bits::from_u8(libhash::bits::hex_nibble_lower_ct(ni)) != libhash::bits::hex_nibble_lower(ni)) {
+            nib_ok = false;
+        };
+        ni = ni + 1;
+    };
+    bad = bad + expect_true("hex_nibble_lower_ct matches hex_nibble_lower for 0..15", nib_ok);
+    bad = bad + expect_true("ct_eq_bytes distinguishes non-UTF8 raw bytes",
+        libhash::ct_eq_bytes([bor]raw_hi_a, [bor]raw_hi_a)
+        and not libhash::ct_eq_bytes([bor]raw_hi_a, [bor]raw_hi_b));
+    bad = bad + expect_true("ct_eq_bytes rejects length mismatch", not libhash::ct_eq_bytes([bor]v16, [bor]v20));
+    bad = bad + expect_true("ct_eq_hex case-insensitive and rejects invalid",
+        libhash::ct_eq_hex(d32.to_hex(), d32.to_hex_upper())
+        and not libhash::ct_eq_hex(d32.to_hex(), d32_l.to_hex())
+        and not libhash::ct_eq_hex("zz", "zz"));
+
+    // zeroize_bytes clears all bytes.
+    var[mut] secret: vec[u8] = make_seq_bytes(32);
+    libhash::zeroize_bytes([mut, bor]secret);
+    var[mut] all_zero: bol = .len(secret) == 32;
+    var[mut] zi: int = 0;
+    while (zi < 32) {
+        if (libhash::bits::from_u8(secret[zi]) != 0) { all_zero = false; };
+        zi = zi + 1;
+    };
+    bad = bad + expect_true("zeroize_bytes clears buffer", all_zero);
+
+    return bad;
+};
+
+pro[] test_metadata_and_errors(): int = {
+    var[mut] bad: int = 0;
+
+    bad = bad + expect_true("alg metadata sha256",
+        libhash::alg_output_size(libhash::HashAlg::Sha256) == 32
+        and libhash::alg_block_size(libhash::HashAlg::Sha256) == 64
+        and libhash::alg_hex_len(libhash::HashAlg::Sha256) == 64
+        and libhash::hkdf_max_len(libhash::HashAlg::Sha256) == 8160
+        and libhash::alg_name(libhash::HashAlg::Sha256) == "sha256");
+
+    bad = bad + expect_true("alg metadata sha512 and sha3-224",
+        libhash::alg_output_size(libhash::HashAlg::Sha512) == 64
+        and libhash::alg_block_size(libhash::HashAlg::Sha512) == 128
+        and libhash::hkdf_max_len(libhash::HashAlg::Sha512) == 16320
+        and libhash::alg_block_size(libhash::HashAlg::Sha3_224) == 144);
+
+    var[mut] parsed_ok: bol = true;
+    var p_b3: libhash::HashAlg = libhash::alg_from_name("BLAKE3") || on(_e) {
+        parsed_ok = false;
+        libhash::HashAlg::Sha256
+    };
+    bad = bad + expect_true("alg_from_name parses BLAKE3", parsed_ok and libhash::alg_name(p_b3) == "blake3");
+
+    var[mut] bad_alg_err: bol = false;
+    var _p_bad: libhash::HashAlg = libhash::alg_from_name("rot13") || on(e) {
+        when(e) { is(libhash::HashError::UnsupportedAlgorithm(s)) { bad_alg_err = (s == "rot13"); } * {} };
+        libhash::HashAlg::Sha256
+    };
+    bad = bad + expect_true("alg_from_name rejects unknown alg", bad_alg_err);
+
+    var e1: libhash::HashError = libhash::HashError::OutputTooLong(99999);
+    var e2: libhash::HashError = libhash::HashError::InvalidKeyLength(10);
+    var e3: libhash::HashError = libhash::HashError::IoError("enoent");
+    var e4: libhash::HashError = libhash::HashError::LimitExceeded;
+    bad = bad + expect_true("hash_error_message formats all variants",
+        .len(libhash::hash_error_message([bor]e1)) > 0
+        and .len(libhash::hash_error_message([bor]e2)) > 0
+        and .len(libhash::hash_error_message([bor]e3)) > 0
+        and .len(libhash::hash_error_message([bor]e4)) > 0);
+
+    return bad;
+};
+
+pro[] run_ct_and_errors_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_bits_and_endian();
+    bad = bad + test_tables();
+    bad = bad + test_hex_and_digests();
+    bad = bad + test_ct_and_zeroize();
+    bad = bad + test_metadata_and_errors();
+    return bad;
+};

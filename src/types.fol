@@ -1,0 +1,192 @@
+// Canonical digest records, algorithm selectors, error types, Hasher standard, and metadata proofs.
+
+con[exp] BLAKE3_CHUNK_LEN: int = 1024;
+con[exp] BLAKE3_MAX_CV_STACK: int = 54;
+
+typ[exp] Digest16: rec = { bytes: arr[u8, 16] };
+typ[exp] Digest20: rec = { bytes: arr[u8, 20] };
+typ[exp] Digest28: rec = { bytes: arr[u8, 28] };
+typ[exp] Digest32: rec = { bytes: arr[u8, 32] };
+typ[exp] Digest48: rec = { bytes: arr[u8, 48] };
+typ[exp] Digest64: rec = { bytes: arr[u8, 64] };
+
+typ[exp] Hash128: rec = {
+    lo: int,
+    hi: int,
+};
+
+typ[exp] HashAlg: ent = {
+    con Sha224;
+    con Sha256;
+    con Sha384;
+    con Sha512;
+    con Sha512_256;
+    con Sha3_224;
+    con Sha3_256;
+    con Sha3_384;
+    con Sha3_512;
+    con Keccak256;
+    con Blake3;
+    con Sha1;
+    con Md5;
+};
+
+typ[exp] ChecksumAlg: ent = {
+    con Crc32Ieee;
+    con Crc32Castagnoli;
+    con Crc32Koopman;
+    con Crc64Ecma;
+    con Crc64Iso;
+    con Adler32;
+};
+
+typ[exp] HashError: ent = {
+    con InvalidHex;
+    con InvalidLength: int;
+    con OutputTooLong: int;
+    con InvalidKeyLength: int;
+    con UnsupportedAlgorithm: str;
+    con IoError: str;
+    con LimitExceeded;
+};
+
+std[exp] Hasher: pro = {
+    fun output_size(): int;
+    fun block_size(): int;
+    fun finalize_vec(): vec[u8];
+    fun finalize_hex(): str;
+};
+
+fun[exp] umul128(a: int, b: int): Hash128 = {
+    var p: bits::U128 = bits::umul128(a, b);
+    return { lo = p.lo, hi = p.hi };
+};
+
+fun[exp] alg_output_size(alg: HashAlg): int = {
+    when(alg) {
+        is(HashAlg::Md5) { return 16; }
+        is(HashAlg::Sha1) { return 20; }
+        is(HashAlg::Sha224) { return 28; }
+        is(HashAlg::Sha3_224) { return 28; }
+        is(HashAlg::Sha256) { return 32; }
+        is(HashAlg::Sha512_256) { return 32; }
+        is(HashAlg::Sha3_256) { return 32; }
+        is(HashAlg::Keccak256) { return 32; }
+        is(HashAlg::Blake3) { return 32; }
+        is(HashAlg::Sha384) { return 48; }
+        is(HashAlg::Sha3_384) { return 48; }
+        is(HashAlg::Sha512) { return 64; }
+        is(HashAlg::Sha3_512) { return 64; }
+    };
+};
+
+fun[exp] alg_block_size(alg: HashAlg): int = {
+    when(alg) {
+        is(HashAlg::Md5) { return 64; }
+        is(HashAlg::Sha1) { return 64; }
+        is(HashAlg::Sha224) { return 64; }
+        is(HashAlg::Sha256) { return 64; }
+        is(HashAlg::Blake3) { return 64; }
+        is(HashAlg::Sha3_512) { return 72; }
+        is(HashAlg::Sha3_384) { return 104; }
+        is(HashAlg::Sha384) { return 128; }
+        is(HashAlg::Sha512) { return 128; }
+        is(HashAlg::Sha512_256) { return 128; }
+        is(HashAlg::Sha3_256) { return 136; }
+        is(HashAlg::Keccak256) { return 136; }
+        is(HashAlg::Sha3_224) { return 144; }
+    };
+};
+
+fun[exp] alg_hex_len(alg: HashAlg): int = {
+    return alg_output_size(alg) * 2;
+};
+
+fun[exp] hkdf_max_len(alg: HashAlg): int = {
+    return alg_output_size(alg) * 255;
+};
+
+fun[exp] alg_name(alg: HashAlg): str = {
+    when(alg) {
+        is(HashAlg::Sha224) { return "sha224"; }
+        is(HashAlg::Sha256) { return "sha256"; }
+        is(HashAlg::Sha384) { return "sha384"; }
+        is(HashAlg::Sha512) { return "sha512"; }
+        is(HashAlg::Sha512_256) { return "sha512-256"; }
+        is(HashAlg::Sha3_224) { return "sha3-224"; }
+        is(HashAlg::Sha3_256) { return "sha3-256"; }
+        is(HashAlg::Sha3_384) { return "sha3-384"; }
+        is(HashAlg::Sha3_512) { return "sha3-512"; }
+        is(HashAlg::Keccak256) { return "keccak256"; }
+        is(HashAlg::Blake3) { return "blake3"; }
+        is(HashAlg::Sha1) { return "sha1"; }
+        is(HashAlg::Md5) { return "md5"; }
+    };
+};
+
+fun[exp] alg_from_name(name: str): HashAlg / HashError = {
+    var low: str = std::strn::to_lower(std::strn::trim(name));
+    if (low == "sha224" or low == "sha-224") { return HashAlg::Sha224; };
+    if (low == "sha256" or low == "sha-256") { return HashAlg::Sha256; };
+    if (low == "sha384" or low == "sha-384") { return HashAlg::Sha384; };
+    if (low == "sha512" or low == "sha-512") { return HashAlg::Sha512; };
+    if (low == "sha512-256" or low == "sha-512/256" or low == "sha512_256") { return HashAlg::Sha512_256; };
+    if (low == "sha3-224" or low == "sha3_224") { return HashAlg::Sha3_224; };
+    if (low == "sha3-256" or low == "sha3_256") { return HashAlg::Sha3_256; };
+    if (low == "sha3-384" or low == "sha3_384") { return HashAlg::Sha3_384; };
+    if (low == "sha3-512" or low == "sha3_512") { return HashAlg::Sha3_512; };
+    if (low == "keccak256" or low == "keccak-256") { return HashAlg::Keccak256; };
+    if (low == "blake3" or low == "b3") { return HashAlg::Blake3; };
+    if (low == "sha1" or low == "sha-1") { return HashAlg::Sha1; };
+    if (low == "md5") { return HashAlg::Md5; };
+    report HashError::UnsupportedAlgorithm(name);
+};
+
+fun[exp] hash_error_message(err[bor]: HashError): str = {
+    when(err) {
+        is(HashError::InvalidHex) { return "invalid hex string"; }
+        is(HashError::InvalidLength(n)) { return "invalid length: " + std::fmt::int_to_str(n); }
+        is(HashError::OutputTooLong(n)) { return "output too long: " + std::fmt::int_to_str(n); }
+        is(HashError::InvalidKeyLength(n)) { return "invalid key length: " + std::fmt::int_to_str(n); }
+        is(HashError::UnsupportedAlgorithm(s)) { return "unsupported algorithm: " + s; }
+        is(HashError::IoError(s)) { return "io error: " + s; }
+        is(HashError::LimitExceeded) { return "input limit exceeded"; }
+    };
+};
+
+// Formal metadata invariants verified at compile time.
+fun[exp] blake3_tree_max_depth(input_bits: int, chunk_bits: int): int = {
+    return input_bits - chunk_bits;
+};
+
+thm[exp] alg_output_size_positive(a: HashAlg):
+alg_output_size(a) == 16 or alg_output_size(a) == 20 or alg_output_size(a) == 28
+or alg_output_size(a) == 32 or alg_output_size(a) == 48 or alg_output_size(a) == 64 = prf {
+    cas a;
+    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
+};
+
+thm[exp] alg_block_size_bounds(a: HashAlg):
+64 <= alg_block_size(a) and alg_block_size(a) <= 168 = prf {
+    cas a;
+    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
+};
+
+thm[exp] alg_hex_len_double(a: HashAlg):
+alg_hex_len(a) == 2 * alg_output_size(a) = prf {
+    cas a;
+    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
+};
+
+thm[exp] hkdf_max_output_bound(a: HashAlg):
+hkdf_max_len(a) == 255 * alg_output_size(a) and hkdf_max_len(a) <= 16320 = prf {
+    cas a;
+    evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl; evl;
+};
+
+thm[exp] blake3_cv_stack_bound(bits_in: int):
+10 <= bits_in and bits_in <= 64 -> blake3_tree_max_depth(bits_in, 10) <= 54 = prf {
+    fix h;
+    unf blake3_tree_max_depth;
+    lia;
+};

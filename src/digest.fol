@@ -1,0 +1,423 @@
+// Digest hex formatting, zero-alloc hex writers, byte/hex parsers, and Digest receiver methods.
+
+pro[exp] write_hex_bytes(out[mut, bor]: vec[u8], bytes[bor]: vec[u8], upper: bol): non = {
+    bits::write_hex_vec(out, bytes, upper);
+    return;
+};
+
+fun[exp] hex_encode_bytes(bytes[bor]: vec[u8]): str = {
+    return bits::encode_hex(bytes, false);
+};
+
+fun[exp] hex_encode_bytes_upper(bytes[bor]: vec[u8]): str = {
+    return bits::encode_hex(bytes, true);
+};
+
+fun[exp] hex_decode_bytes(hex: str): vec[u8] / HashError = {
+    var decoded: opt[vec[u8]] = bits::decode_hex(hex);
+    when(decoded) {
+        on(bs) { return bs; }
+        * { report HashError::InvalidHex; }
+    };
+};
+
+// Digest16 operations.
+pro[exp] write_digest16_hex(out[mut, bor]: vec[u8], d[bor]: Digest16, upper: bol): non = {
+    var[mut] i: int = 0;
+    while (i < 16) {
+        bits::write_hex_byte(out, d.bytes[i], upper);
+        i = i + 1;
+    };
+    return;
+};
+
+fun digest16_hex(d[bor]: Digest16, upper: bol): str = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(32);
+    var[mut] i: int = 0;
+    while (i < 16) {
+        var v: int = bits::from_u8(d.bytes[i]);
+        out.push(bits::hex_nibble_byte(.ushr(v, 4), upper));
+        out.push(bits::hex_nibble_byte(.bit_and(v, 15), upper));
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] (Digest16)to_hex(): str = {
+    return digest16_hex([bor]self, false);
+};
+
+fun[exp] (Digest16)to_hex_upper(): str = {
+    return digest16_hex([bor]self, true);
+};
+
+fun[exp] (Digest16)to_vec(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(16);
+    var[mut] i: int = 0;
+    while (i < 16) {
+        out.push(self.bytes[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] digest16_zero(): Digest16 = {
+    return { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+};
+
+fun[exp] digest16_from_bytes(bytes[bor]: vec[u8]): Digest16 / HashError = {
+    var n: int = .len(bytes);
+    if (n != 16) { report HashError::InvalidLength(n); };
+    var[mut] out: arr[u8, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 16) {
+        out[i] = bytes[i];
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun[exp] digest16_from_hex(hex: str): Digest16 / HashError = {
+    var bs: vec[u8] = hex_decode_bytes(hex) || report;
+    return digest16_from_bytes([bor]bs) || report;
+};
+
+// Digest20 operations.
+pro[exp] write_digest20_hex(out[mut, bor]: vec[u8], d[bor]: Digest20, upper: bol): non = {
+    var[mut] i: int = 0;
+    while (i < 20) {
+        bits::write_hex_byte(out, d.bytes[i], upper);
+        i = i + 1;
+    };
+    return;
+};
+
+fun digest20_hex(d[bor]: Digest20, upper: bol): str = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(40);
+    var[mut] i: int = 0;
+    while (i < 20) {
+        var v: int = bits::from_u8(d.bytes[i]);
+        out.push(bits::hex_nibble_byte(.ushr(v, 4), upper));
+        out.push(bits::hex_nibble_byte(.bit_and(v, 15), upper));
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] (Digest20)to_hex(): str = {
+    return digest20_hex([bor]self, false);
+};
+
+fun[exp] (Digest20)to_hex_upper(): str = {
+    return digest20_hex([bor]self, true);
+};
+
+fun[exp] (Digest20)to_vec(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(20);
+    var[mut] i: int = 0;
+    while (i < 20) {
+        out.push(self.bytes[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] digest20_zero(): Digest20 = {
+    return { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+};
+
+fun[exp] digest20_from_bytes(bytes[bor]: vec[u8]): Digest20 / HashError = {
+    var n: int = .len(bytes);
+    if (n != 20) { report HashError::InvalidLength(n); };
+    var[mut] out: arr[u8, 20] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 20) {
+        out[i] = bytes[i];
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun[exp] digest20_from_hex(hex: str): Digest20 / HashError = {
+    var bs: vec[u8] = hex_decode_bytes(hex) || report;
+    return digest20_from_bytes([bor]bs) || report;
+};
+
+// Digest28 operations.
+pro[exp] write_digest28_hex(out[mut, bor]: vec[u8], d[bor]: Digest28, upper: bol): non = {
+    var[mut] i: int = 0;
+    while (i < 28) {
+        bits::write_hex_byte(out, d.bytes[i], upper);
+        i = i + 1;
+    };
+    return;
+};
+
+fun digest28_hex(d[bor]: Digest28, upper: bol): str = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(56);
+    var[mut] i: int = 0;
+    while (i < 28) {
+        var v: int = bits::from_u8(d.bytes[i]);
+        out.push(bits::hex_nibble_byte(.ushr(v, 4), upper));
+        out.push(bits::hex_nibble_byte(.bit_and(v, 15), upper));
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] (Digest28)to_hex(): str = {
+    return digest28_hex([bor]self, false);
+};
+
+fun[exp] (Digest28)to_hex_upper(): str = {
+    return digest28_hex([bor]self, true);
+};
+
+fun[exp] (Digest28)to_vec(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(28);
+    var[mut] i: int = 0;
+    while (i < 28) {
+        out.push(self.bytes[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] digest28_zero(): Digest28 = {
+    return { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+};
+
+fun[exp] digest28_from_bytes(bytes[bor]: vec[u8]): Digest28 / HashError = {
+    var n: int = .len(bytes);
+    if (n != 28) { report HashError::InvalidLength(n); };
+    var[mut] out: arr[u8, 28] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 28) {
+        out[i] = bytes[i];
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun[exp] digest28_from_hex(hex: str): Digest28 / HashError = {
+    var bs: vec[u8] = hex_decode_bytes(hex) || report;
+    return digest28_from_bytes([bor]bs) || report;
+};
+
+// Digest32 operations.
+pro[exp] write_digest32_hex(out[mut, bor]: vec[u8], d[bor]: Digest32, upper: bol): non = {
+    var[mut] i: int = 0;
+    while (i < 32) {
+        bits::write_hex_byte(out, d.bytes[i], upper);
+        i = i + 1;
+    };
+    return;
+};
+
+fun digest32_hex(d[bor]: Digest32, upper: bol): str = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(64);
+    var[mut] i: int = 0;
+    while (i < 32) {
+        var v: int = bits::from_u8(d.bytes[i]);
+        out.push(bits::hex_nibble_byte(.ushr(v, 4), upper));
+        out.push(bits::hex_nibble_byte(.bit_and(v, 15), upper));
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] (Digest32)to_hex(): str = {
+    return digest32_hex([bor]self, false);
+};
+
+fun[exp] (Digest32)to_hex_upper(): str = {
+    return digest32_hex([bor]self, true);
+};
+
+fun[exp] (Digest32)to_vec(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(32);
+    var[mut] i: int = 0;
+    while (i < 32) {
+        out.push(self.bytes[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] digest32_zero(): Digest32 = {
+    return { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+};
+
+fun[exp] digest32_from_bytes(bytes[bor]: vec[u8]): Digest32 / HashError = {
+    var n: int = .len(bytes);
+    if (n != 32) { report HashError::InvalidLength(n); };
+    var[mut] out: arr[u8, 32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 32) {
+        out[i] = bytes[i];
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun[exp] digest32_from_hex(hex: str): Digest32 / HashError = {
+    var bs: vec[u8] = hex_decode_bytes(hex) || report;
+    return digest32_from_bytes([bor]bs) || report;
+};
+
+// Digest48 operations.
+pro[exp] write_digest48_hex(out[mut, bor]: vec[u8], d[bor]: Digest48, upper: bol): non = {
+    var[mut] i: int = 0;
+    while (i < 48) {
+        bits::write_hex_byte(out, d.bytes[i], upper);
+        i = i + 1;
+    };
+    return;
+};
+
+fun digest48_hex(d[bor]: Digest48, upper: bol): str = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(96);
+    var[mut] i: int = 0;
+    while (i < 48) {
+        var v: int = bits::from_u8(d.bytes[i]);
+        out.push(bits::hex_nibble_byte(.ushr(v, 4), upper));
+        out.push(bits::hex_nibble_byte(.bit_and(v, 15), upper));
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] (Digest48)to_hex(): str = {
+    return digest48_hex([bor]self, false);
+};
+
+fun[exp] (Digest48)to_hex_upper(): str = {
+    return digest48_hex([bor]self, true);
+};
+
+fun[exp] (Digest48)to_vec(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(48);
+    var[mut] i: int = 0;
+    while (i < 48) {
+        out.push(self.bytes[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] digest48_zero(): Digest48 = {
+    return { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+};
+
+fun[exp] digest48_from_bytes(bytes[bor]: vec[u8]): Digest48 / HashError = {
+    var n: int = .len(bytes);
+    if (n != 48) { report HashError::InvalidLength(n); };
+    var[mut] out: arr[u8, 48] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 48) {
+        out[i] = bytes[i];
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun[exp] digest48_from_hex(hex: str): Digest48 / HashError = {
+    var bs: vec[u8] = hex_decode_bytes(hex) || report;
+    return digest48_from_bytes([bor]bs) || report;
+};
+
+// Digest64 operations.
+pro[exp] write_digest64_hex(out[mut, bor]: vec[u8], d[bor]: Digest64, upper: bol): non = {
+    var[mut] i: int = 0;
+    while (i < 64) {
+        bits::write_hex_byte(out, d.bytes[i], upper);
+        i = i + 1;
+    };
+    return;
+};
+
+fun digest64_hex(d[bor]: Digest64, upper: bol): str = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(128);
+    var[mut] i: int = 0;
+    while (i < 64) {
+        var v: int = bits::from_u8(d.bytes[i]);
+        out.push(bits::hex_nibble_byte(.ushr(v, 4), upper));
+        out.push(bits::hex_nibble_byte(.bit_and(v, 15), upper));
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] (Digest64)to_hex(): str = {
+    return digest64_hex([bor]self, false);
+};
+
+fun[exp] (Digest64)to_hex_upper(): str = {
+    return digest64_hex([bor]self, true);
+};
+
+fun[exp] (Digest64)to_vec(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(64);
+    var[mut] i: int = 0;
+    while (i < 64) {
+        out.push(self.bytes[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] digest64_zero(): Digest64 = {
+    return { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+};
+
+fun[exp] digest64_from_bytes(bytes[bor]: vec[u8]): Digest64 / HashError = {
+    var n: int = .len(bytes);
+    if (n != 64) { report HashError::InvalidLength(n); };
+    var[mut] out: arr[u8, 64] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 64) {
+        out[i] = bytes[i];
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun[exp] digest64_from_hex(hex: str): Digest64 / HashError = {
+    var bs: vec[u8] = hex_decode_bytes(hex) || report;
+    return digest64_from_bytes([bor]bs) || report;
+};
+
+// Hash128 formatting helpers.
+fun[exp] (Hash128)to_hex(): str = {
+    return bits::u64_to_hex(self.hi) + bits::u64_to_hex(self.lo);
+};

@@ -1,5 +1,7 @@
-// Top-level libhash library facade.
+// Top-level libhash library facade and leaf helper module re-exports.
 
 use std: pkg = {"std"};
+use[exp] bits: loc = {"bits"};
+use[exp] tables: loc = {"tables"};
 
 con[exp] VERSION: str = "0.1.0";
