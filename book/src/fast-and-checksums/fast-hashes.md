@@ -19,7 +19,7 @@
 
 ## xxHash Family (`XXH32`, `XXH64`, `XXH3-64`, `XXH3-128`)
 
-Matches `Cyan4973/xxHash v0.8.3` bit-for-bit across all length buckets (`0`, `1..3`, `4..8`, `9..16`, `17..128`, `129..240`, `241+`) and streaming stripe boundaries.
+Matches `Cyan4973/xxHash v0.8.3` bit-for-bit across all length buckets (`0`, `1..3`, `4..8`, `9..16`, `17..128`, `129..240`, `241+`) and streaming stripe boundaries. One-shot `xxh3_64`, `xxh3_64_seeded`, `xxh3_128`, and `xxh3_128_seeded` operate directly on a stack-allocated `arr[u8, 192]` secret with **zero heap allocations**.
 
 ### One-Shot
 
@@ -36,22 +36,26 @@ fun fast_fingerprints(data[bor]: vec[u8]): str = {
 };
 ```
 
-Seeded and custom-secret XXH3 helpers:
+String convenience, seeded, and custom-secret XXH3 helpers:
 
-- `xxh3_64_seeded(data[bor], seed): int`
+- `xxh32_str(text, seed): int`, `xxh64_str(text, seed): int`, `xxh3_64_str(text): int`, `xxh3_128_str(text): Hash128`
+- `xxh3_64_seeded(data[bor], seed): int`, `xxh3_128_seeded(data[bor], seed): Hash128`
 - `xxh3_64_with_secret(data[bor], secret[bor]): int / HashError` (rejects `len(secret) < 136` with `HashError::InvalidKeyLength`)
-- `xxh3_128_seeded(data[bor], seed): Hash128`
 - `xxh3_128_with_secret(data[bor], secret[bor]): Hash128 / HashError`
 
-### Streaming
+### Streaming (Incl. Custom-Secret Constructors)
 
-All four xxHash variants (`Xxh32`, `Xxh64`, `Xxh3_64`, `Xxh3_128`) support `*_new` (plus `xxh3_64_new_seeded` / `xxh3_128_new_seeded`), `*_update`, `*_update_slice`, `*_update_str`, non-destructive `*_finalize`, `*_reset`, and `*_clone`:
+All four xxHash variants (`Xxh32`, `Xxh64`, `Xxh3_64`, `Xxh3_128`) support `*_new`, `*_update`, `*_update_slice`, `*_update_str`, non-destructive `*_finalize`, `*_reset`, and `*_clone`. XXH3 additionally provides:
+
+- `xxh3_64_new_seeded(seed): Xxh3_64`, `xxh3_128_new_seeded(seed): Xxh3_128`
+- `xxh3_64_new_with_secret(secret[bor]: vec[u8]): Xxh3_64 / HashError`
+- `xxh3_128_new_with_secret(secret[bor]: vec[u8]): Xxh3_128 / HashError`
 
 ```fol
 use hash: pkg = {"libhash"};
 
-pro stream_xxh3(a[bor]: vec[u8], b[bor]: vec[u8]): hash::Hash128 = {
-    var[mut] h: hash::Xxh3_128 = hash::xxh3_128_new();
+pro stream_xxh3(secret[bor]: vec[u8], a[bor]: vec[u8], b[bor]: vec[u8]): hash::Hash128 / hash::HashError = {
+    var[mut] h: hash::Xxh3_128 = hash::xxh3_128_new_with_secret(secret) || report;
     hash::xxh3_128_update([mut, bor]h, a);
     hash::xxh3_128_update([mut, bor]h, b);
     return hash::xxh3_128_finalize([bor]h);
@@ -60,17 +64,10 @@ pro stream_xxh3(a[bor]: vec[u8], b[bor]: vec[u8]): hash::Hash128 = {
 
 ## SipHash-2-4 & SipHash-1-3
 
-Keyed 64-bit PRF designed by Aumasson & Bernstein for short inputs and hash-table DoS protection:
+Keyed 64-bit PRF designed by Aumasson & Bernstein (verified against all 64 official SipHash-2-4 and all 64 official SipHash-1-3 vectors):
 
-```fol
-use hash: pkg = {"libhash"};
-
-fun map_hash(k0: int, k1: int, key[bor]: vec[u8]): int = {
-    return hash::siphash24(k0, k1, key);
-};
-```
-
-Streaming uses `siphash24_new(k0, k1)` or `siphash13_new(k0, k1)` with `siphash_update`, `siphash_update_slice`, `siphash_update_str`, `siphash_finalize`, `siphash_reset`, and `siphash_clone`.
+- One-shot: `siphash24(k0, k1, data[bor])`, `siphash24_str(k0, k1, text)`, `siphash13(k0, k1, data[bor])`, `siphash13_str(k0, k1, text)`
+- Streaming: `siphash24_new(k0, k1)` / `siphash13_new(k0, k1)` with `siphash_update`, `siphash_update_slice`, `siphash_update_str`, `siphash_finalize`, `siphash_reset`, and `siphash_clone`.
 
 ## FNV-1a (32-bit & 64-bit)
 
@@ -79,13 +76,15 @@ Streaming uses `siphash24_new(k0, k1)` or `siphash13_new(k0, k1)` with `siphash_
 
 ## MurmurHash3 (`x86_32` & `x64_128`)
 
-- `murmur3_32(data[bor]: vec[u8], seed: int): int`
-- `murmur3_128(data[bor]: vec[u8], seed: int): Hash128`
+- `murmur3_32(data[bor]: vec[u8], seed: int): int` / `murmur3_32_str(text: str, seed: int): int`
+- `murmur3_128(data[bor]: vec[u8], seed: int): Hash128` / `murmur3_128_str(text: str, seed: int): Hash128`
 
-```fol
-use hash: pkg = {"libhash"};
+## `Hash128` Conversion & Equality Helpers
 
-fun bloom_hashes(item[bor]: vec[u8]): hash::Hash128 = {
-    return hash::murmur3_128(item, 0);
-};
-```
+`Hash128` (`{ lo: int, hi: int }`) exposes:
+
+- `(Hash128)to_hex(): str` — 32-char lowercase hex (`hi || lo`)
+- `(Hash128)to_be_bytes(): arr[u8, 16]` — big-endian (`hi` BE || `lo` BE)
+- `(Hash128)to_le_bytes(): arr[u8, 16]` — little-endian (`lo` LE || `hi` LE)
+- `(Hash128)to_digest16(): Digest16` — big-endian `Digest16` matching `.to_hex()`
+- `hash128_eq(a[bor]: Hash128, b[bor]: Hash128): bol`

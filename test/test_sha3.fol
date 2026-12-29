@@ -168,6 +168,48 @@ pro[] test_shake_xof(): int = {
     bad = bad + expect_true("shake256 reset matches empty",
         libhash::hex_encode_bytes([bor]sq_empty) == "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f");
 
+    // SHAKE128 (167/168/169) and SHAKE256 (135/136/137) rate boundaries, out_len=0, and post-squeeze update no-op.
+    var r167: vec[u8] = make_rate_pattern(167);
+    var r168: vec[u8] = make_rate_pattern(168);
+    var r169: vec[u8] = make_rate_pattern(169);
+    var r135: vec[u8] = make_rate_pattern(135);
+    var r136: vec[u8] = make_rate_pattern(136);
+    var r137: vec[u8] = make_rate_pattern(137);
+    var k167: vec[u8] = libhash::shake128([bor]r167, 32);
+    var k168: vec[u8] = libhash::shake128([bor]r168, 32);
+    var k169: vec[u8] = libhash::shake128([bor]r169, 32);
+    var k135: vec[u8] = libhash::shake256([bor]r135, 32);
+    var k136: vec[u8] = libhash::shake256([bor]r136, 32);
+    var k137: vec[u8] = libhash::shake256([bor]r137, 32);
+    var z128: vec[u8] = libhash::shake128([bor]r167, 0);
+    var z256: vec[u8] = libhash::shake256([bor]r135, 0);
+
+    var[mut] post_x128: libhash::Shake128 = libhash::shake128_new();
+    libhash::shake128_update_str([mut, bor]post_x128, "abc");
+    var[mut] psq128: vec[u8] = {};
+    libhash::shake128_squeeze([mut, bor]post_x128, [mut, bor]psq128, 32);
+    libhash::shake128_update_str([mut, bor]post_x128, "ignored-after-squeeze");
+    libhash::shake128_squeeze([mut, bor]post_x128, [mut, bor]psq128, 32);
+
+    var[mut] post_x256: libhash::Shake256 = libhash::shake256_new();
+    libhash::shake256_update_str([mut, bor]post_x256, "abc");
+    var[mut] psq256: vec[u8] = {};
+    libhash::shake256_squeeze([mut, bor]post_x256, [mut, bor]psq256, 32);
+    libhash::shake256_update_str([mut, bor]post_x256, "ignored-after-squeeze");
+    libhash::shake256_squeeze([mut, bor]post_x256, [mut, bor]psq256, 32);
+
+    bad = bad + expect_true("shake128/256 rate boundaries, out_len=0, and post-squeeze update no-op",
+        libhash::hex_encode_bytes([bor]k167) == "1efd16dc15d14b107dbac8911e62ca44fc58514d09f3964a32d5fa06bcc3a46d"
+        and libhash::hex_encode_bytes([bor]k168) == "ed300818a030af92239f7140176a0e468fad27ea97b3f01578817e8e80f16fce"
+        and libhash::hex_encode_bytes([bor]k169) == "3d052d31961f49122056846ddd7b43b37b680610f8343eb30372a0f3c67f648f"
+        and libhash::hex_encode_bytes([bor]k135) == "9c585fe7ff9ec0f1b00a968b3f5a09b8aef98b0b1412d83817457c22a898ec73"
+        and libhash::hex_encode_bytes([bor]k136) == "b4528271407be681bf55998f4f3918c97019bb6280bd42d3b9300822760586f5"
+        and libhash::hex_encode_bytes([bor]k137) == "6a774f0b3998136c58af9ed6ab80b9ed1ece811e5018a0039fb04c6a32a6302d"
+        and .len(z128) == 0
+        and .len(z256) == 0
+        and libhash::hex_encode_bytes([bor]psq128) == libhash::shake128_hex("abc", 64)
+        and libhash::hex_encode_bytes([bor]psq256) == libhash::shake256_hex("abc", 64));
+
     return bad;
 };
 

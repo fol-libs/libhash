@@ -154,15 +154,34 @@ pro[] test_crc32_and_crc64(): int = {
     bad = bad + expect_true("checked ChecksumAlg rejects mismatched variants",
         err_c32_new and err_c32_comb and err_c32_file and err_c64_new and err_c64_comb);
 
-    // Streaming crc32_file test (> 64 KiB) and missing file IoError.
+    // Streaming crc32_file & crc32_file_alg (Castagnoli/Koopman) and directory IoError.
     var tmp_path: str = .temp_file_in("/tmp", "libhash-crc-");
     var big: vec[u8] = make_checksum_buf(70000);
     var _wr: int = .write_bytes(tmp_path, [bor]big);
     var[mut] cf_ok: bol = true;
     var cf_val: int = libhash::crc32_file(tmp_path) || on(_e) { cf_ok = false; 0 };
+    var cf_c: int = libhash::crc32_file_alg(libhash::ChecksumAlg::Crc32Castagnoli, tmp_path) || on(_e) { cf_ok = false; 0 };
+    var cf_k: int = libhash::crc32_file_alg(libhash::ChecksumAlg::Crc32Koopman, tmp_path) || on(_e) { cf_ok = false; 0 };
     var _rm: int = .remove_file(tmp_path);
-    bad = bad + expect_true("crc32_file >64KiB matches crc32_ieee",
-        cf_ok and cf_val == libhash::crc32_ieee([bor]big));
+    var[mut] cf_dir_err: bol = false;
+    var _cfd: int = libhash::crc32_file_alg(libhash::ChecksumAlg::Crc32Castagnoli, "/tmp") || on(e) {
+        when(e) { is(libhash::HashError::IoError(_s)) { cf_dir_err = true; } * {} };
+        0
+    };
+    bad = bad + expect_true("crc32_file & crc32_file_alg (IEEE/C/K) >64KiB + dir IoError",
+        cf_ok
+        and cf_val == libhash::crc32_ieee([bor]big)
+        and cf_c == libhash::crc32_castagnoli([bor]big)
+        and cf_k == libhash::crc32_koopman([bor]big)
+        and cf_dir_err);
+
+    // crc64_clone and crc64_reset lifecycle.
+    var[mut] c64c: libhash::Crc64 = libhash::crc64_clone([bor]sc64);
+    libhash::crc64_update_str([mut, bor]c64c, "more");
+    libhash::crc64_reset([mut, bor]sc64);
+    bad = bad + expect_true("crc64_clone and crc64_reset",
+        libhash::crc64_finalize([bor]c64c) != libhash::crc64_ecma([bor]buf)
+        and libhash::crc64_finalize([bor]sc64) == 0);
 
     return bad;
 };
@@ -194,6 +213,21 @@ pro[] test_adler32(): int = {
         libhash::adler32_combine(libhash::adler32([bor]empty), full_a, 12000) == full_a
         and libhash::adler32_combine(full_a, libhash::adler32([bor]empty), 0) == full_a
         and libhash::adler32_combine(libhash::adler32([bor]part1), libhash::adler32([bor]part2), 6447) == full_a);
+
+    // adler32_clone, adler32_reset, and adler32_combine with len2 = 70000 (> 65521 MOD_ADLER wrap).
+    var[mut] sa_c: libhash::Adler32 = libhash::adler32_clone([bor]sa);
+    libhash::adler32_update_str([mut, bor]sa_c, "tail");
+    libhash::adler32_reset([mut, bor]sa);
+    var big70: vec[u8] = make_checksum_buf(70000);
+    var head13: vec[u8] = slice_vec_u8([bor]big, 0, 13);
+    var[mut] joined: libhash::Adler32 = libhash::adler32_new();
+    libhash::adler32_update([mut, bor]joined, [bor]head13);
+    libhash::adler32_update([mut, bor]joined, [bor]big70);
+    var comb70: int = libhash::adler32_combine(libhash::adler32([bor]head13), libhash::adler32([bor]big70), 70000);
+    bad = bad + expect_true("adler32_clone, reset, and combine len2=70000 (>65521 wrap)",
+        libhash::adler32_finalize([bor]sa_c) != full_a
+        and libhash::adler32_finalize([bor]sa) == 1
+        and comb70 == libhash::adler32_finalize([bor]joined));
 
     return bad;
 };

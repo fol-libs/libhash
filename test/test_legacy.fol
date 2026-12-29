@@ -81,6 +81,27 @@ pro[] test_md5_vectors(): int = {
     bad = bad + expect_true("md5 reset matches empty",
         hm.finalize_hex() == "d41d8cd98f00b204e9800998ecf8427e");
 
+    // 64-byte padding boundary sweep {55, 56, 57, 63, 64, 65} for SHA-1 and MD5.
+    var blens: arr[int, 6] = { 55, 56, 57, 63, 64, 65 };
+    var[mut] pad_ok: bol = true;
+    var[mut] bi: int = 0;
+    while (bi < 6) {
+        var n: int = blens[bi];
+        var msg: vec[u8] = make_repeat_byte(98, n);
+        var[mut] s1: libhash::Sha1 = libhash::sha1_new();
+        var[mut] sm: libhash::Md5 = libhash::md5_new();
+        var[mut] j: int = 0;
+        while (j < n) {
+            libhash::sha1_update_slice([mut, bor]s1, [bor]msg, j, 1);
+            libhash::md5_update_slice([mut, bor]sm, [bor]msg, j, 1);
+            j = j + 1;
+        };
+        if (s1.finalize_hex() != libhash::sha1_bytes_hex([bor]msg)) { pad_ok = false; };
+        if (sm.finalize_hex() != libhash::md5_bytes_hex([bor]msg)) { pad_ok = false; };
+        bi = bi + 1;
+    };
+    bad = bad + expect_true("sha1/md5 padding boundaries 55/56/57/63/64/65 byte-by-byte vs one-shot", pad_ok);
+
     return bad;
 };
 

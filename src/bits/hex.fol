@@ -26,10 +26,34 @@ fun[exp] hex_nibble_byte(n: int, upper: bol): u8 = {
 };
 
 // Branchless lowercase hex nibble and hex ASCII decoder for constant-time routines.
-fun[exp] hex_nibble_lower_ct(n: int): u8 = {
+fun[exp] hex_nibble_lower_ct_int(n: int): int = {
     var d: int = .bit_and(n, 15);
     var mask: int = .shr(9 - d, 63);
-    return to_u8(48 + d + .bit_and(mask, 39));
+    return 48 + d + .bit_and(mask, 39);
+};
+
+thm[exp] hex_nibble_lower_ct_equiv:
+hex_nibble_lower_ct_int(0) == hex_nibble_lower(0)
+and hex_nibble_lower_ct_int(1) == hex_nibble_lower(1)
+and hex_nibble_lower_ct_int(2) == hex_nibble_lower(2)
+and hex_nibble_lower_ct_int(3) == hex_nibble_lower(3)
+and hex_nibble_lower_ct_int(4) == hex_nibble_lower(4)
+and hex_nibble_lower_ct_int(5) == hex_nibble_lower(5)
+and hex_nibble_lower_ct_int(6) == hex_nibble_lower(6)
+and hex_nibble_lower_ct_int(7) == hex_nibble_lower(7)
+and hex_nibble_lower_ct_int(8) == hex_nibble_lower(8)
+and hex_nibble_lower_ct_int(9) == hex_nibble_lower(9)
+and hex_nibble_lower_ct_int(10) == hex_nibble_lower(10)
+and hex_nibble_lower_ct_int(11) == hex_nibble_lower(11)
+and hex_nibble_lower_ct_int(12) == hex_nibble_lower(12)
+and hex_nibble_lower_ct_int(13) == hex_nibble_lower(13)
+and hex_nibble_lower_ct_int(14) == hex_nibble_lower(14)
+and hex_nibble_lower_ct_int(15) == hex_nibble_lower(15) = prf {
+    evl;
+};
+
+fun[exp] hex_nibble_lower_ct(n: int): u8 = {
+    return to_u8(hex_nibble_lower_ct_int(n));
 };
 
 fun[exp] hex_nibble_value_ct(b: int): int = {

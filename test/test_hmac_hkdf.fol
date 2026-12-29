@@ -306,6 +306,125 @@ pro[] test_any_hasher_and_file_streaming(): int = {
         and feh == libhash::sha256_hex("")
         and fecrc == 0);
 
+    // libsafe SSH/QUIC exporter secret vector.
+    var s1: vec[u8] = .str_bytes("test_shared_secret_32_bytes_value!");
+    var s2: vec[u8] = .str_bytes("test_exchange_hash_value_32_bytes!");
+    var[mut] exp_key: vec[u8] = {};
+    libhash::bits::push_be32([mut, bor]exp_key, .len(s1));
+    var[mut] ei: int = 0;
+    while (ei < .len(s1)) { exp_key.push(s1[ei]); ei = ei + 1; };
+    libhash::bits::push_be32([mut, bor]exp_key, .len(s2));
+    ei = 0;
+    while (ei < .len(s2)) { exp_key.push(s2[ei]); ei = ei + 1; };
+    var p_hdr: vec[u8] = .str_bytes("ssh/quic exporter");
+    var p_l1: vec[u8] = .str_bytes("agent@v1");
+    var p_l2: vec[u8] = .str_bytes("channel/open");
+    var[mut] exp_msg: vec[u8] = {};
+    ei = 0;
+    while (ei < .len(p_hdr)) { exp_msg.push(p_hdr[ei]); ei = ei + 1; };
+    libhash::bits::push_be32([mut, bor]exp_msg, .len(p_l1));
+    ei = 0;
+    while (ei < .len(p_l1)) { exp_msg.push(p_l1[ei]); ei = ei + 1; };
+    libhash::bits::push_be32([mut, bor]exp_msg, .len(p_l2));
+    ei = 0;
+    while (ei < .len(p_l2)) { exp_msg.push(p_l2[ei]); ei = ei + 1; };
+    bad = bad + expect_true("libsafe SSH/QUIC exporter HMAC-SHA256 vector",
+        libhash::hmac_sha256([bor]exp_key, [bor]exp_msg).to_hex() == "f78324568bf86d67c2bcc4bd18e492634494e14c8fa5a5cb14799a5aeb26d637");
+
+    // HMAC boundary keys (0B, block size, block+1) and all typed verifiers (pass + flip).
+    var k0: vec[u8] = {};
+    var k64: vec[u8] = make_repeat_byte(0x11, 64);
+    var k65: vec[u8] = make_repeat_byte(0x11, 65);
+    var k128: vec[u8] = make_repeat_byte(0x22, 128);
+    var k129: vec[u8] = make_repeat_byte(0x22, 129);
+    var k136: vec[u8] = make_repeat_byte(0x33, 136);
+    var k137: vec[u8] = make_repeat_byte(0x33, 137);
+    var bmsg: vec[u8] = .str_bytes("boundary-check");
+    var[mut] hm_bnd_ok: bol = true;
+    var[mut] hm0: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha256, [bor]k0);
+    libhash::hmac_update([mut, bor]hm0, [bor]bmsg);
+    if (libhash::hmac_finalize_hex([bor]hm0) != libhash::hmac_sha256([bor]k0, [bor]bmsg).to_hex()) { hm_bnd_ok = false; };
+    var[mut] hm64: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha256, [bor]k64);
+    libhash::hmac_update([mut, bor]hm64, [bor]bmsg);
+    if (libhash::hmac_finalize_hex([bor]hm64) != libhash::hmac_sha256([bor]k64, [bor]bmsg).to_hex()) { hm_bnd_ok = false; };
+    var[mut] hm65: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha256, [bor]k65);
+    libhash::hmac_update([mut, bor]hm65, [bor]bmsg);
+    if (libhash::hmac_finalize_hex([bor]hm65) != libhash::hmac_sha256([bor]k65, [bor]bmsg).to_hex()) { hm_bnd_ok = false; };
+    var[mut] hm128: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha512, [bor]k128);
+    libhash::hmac_update([mut, bor]hm128, [bor]bmsg);
+    if (libhash::hmac_finalize_hex([bor]hm128) != libhash::hmac_sha512([bor]k128, [bor]bmsg).to_hex()) { hm_bnd_ok = false; };
+    var[mut] hm129: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha512, [bor]k129);
+    libhash::hmac_update([mut, bor]hm129, [bor]bmsg);
+    if (libhash::hmac_finalize_hex([bor]hm129) != libhash::hmac_sha512([bor]k129, [bor]bmsg).to_hex()) { hm_bnd_ok = false; };
+    var[mut] hm136: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha3_256, [bor]k136);
+    libhash::hmac_update([mut, bor]hm136, [bor]bmsg);
+    if (libhash::hmac_finalize_hex([bor]hm136) != libhash::hmac_sha3_256([bor]k136, [bor]bmsg).to_hex()) { hm_bnd_ok = false; };
+    var[mut] hm137: libhash::Hmac = libhash::hmac_new(libhash::HashAlg::Sha3_256, [bor]k137);
+    libhash::hmac_update([mut, bor]hm137, [bor]bmsg);
+    if (libhash::hmac_finalize_hex([bor]hm137) != libhash::hmac_sha3_256([bor]k137, [bor]bmsg).to_hex()) { hm_bnd_ok = false; };
+    var t384: libhash::Digest48 = libhash::hmac_sha384([bor]k64, [bor]bmsg);
+    var t512: libhash::Digest64 = libhash::hmac_sha512([bor]k128, [bor]bmsg);
+    var t1: libhash::Digest20 = libhash::hmac_sha1([bor]k64, [bor]bmsg);
+    var t3: libhash::Digest32 = libhash::hmac_sha3_256([bor]k136, [bor]bmsg);
+    var z48: libhash::Digest48 = libhash::digest48_zero();
+    var z64: libhash::Digest64 = libhash::digest64_zero();
+    var z20: libhash::Digest20 = libhash::digest20_zero();
+    var z32: libhash::Digest32 = libhash::digest32_zero();
+    bad = bad + expect_true("HMAC boundary keys (0/B/B+1) and all typed verifiers",
+        hm_bnd_ok
+        and libhash::hmac_verify_sha384([bor]k64, [bor]bmsg, [bor]t384)
+        and not libhash::hmac_verify_sha384([bor]k64, [bor]bmsg, [bor]z48)
+        and libhash::hmac_verify_sha512([bor]k128, [bor]bmsg, [bor]t512)
+        and not libhash::hmac_verify_sha512([bor]k128, [bor]bmsg, [bor]z64)
+        and libhash::hmac_verify_sha1([bor]k64, [bor]bmsg, [bor]t1)
+        and not libhash::hmac_verify_sha1([bor]k64, [bor]bmsg, [bor]z20)
+        and libhash::hmac_verify_sha3_256([bor]k136, [bor]bmsg, [bor]t3)
+        and not libhash::hmac_verify_sha3_256([bor]k136, [bor]bmsg, [bor]z32));
+
+    // HKDF boundaries: out_len=0, exact max 255*HashLen, multi-alg, non-empty context & overlong label.
+    var[mut] hk_bnd_ok: bol = true;
+    var empty_vec: vec[u8] = {};
+    var o0: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha256, [bor]k0, [bor]bmsg, [bor]k0, 0) || on(_e) { hk_bnd_ok = false; empty_vec };
+    var o256_max: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha256, [bor]k0, [bor]bmsg, [bor]bmsg, 8160) || on(_e) { hk_bnd_ok = false; empty_vec };
+    var o512_max: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha512, [bor]k0, [bor]bmsg, [bor]bmsg, 16320) || on(_e) { hk_bnd_ok = false; empty_vec };
+    var o384: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha384, [bor]k64, [bor]bmsg, [bor]bmsg, 64) || on(_e) { hk_bnd_ok = false; empty_vec };
+    var o3_256: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Sha3_256, [bor]k64, [bor]bmsg, [bor]bmsg, 64) || on(_e) { hk_bnd_ok = false; empty_vec };
+    var ob3: vec[u8] = libhash::hkdf_derive(libhash::HashAlg::Blake3, [bor]k64, [bor]bmsg, [bor]bmsg, 64) || on(_e) { hk_bnd_ok = false; empty_vec };
+    var ctx_nonempty: vec[u8] = libhash::sha256([bor]bmsg).to_vec();
+    var lbl_ctx: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]k64, "derived", [bor]ctx_nonempty, 32) || on(_e) { hk_bnd_ok = false; empty_vec };
+    var lbl_empty: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]k64, "derived", [bor]k0, 32) || on(_e) { hk_bnd_ok = false; empty_vec };
+    var long_lbl_b: vec[u8] = make_repeat_byte(97, 250);
+    var[mut] err_long_lbl: bol = false;
+    var _elbl: vec[u8] = libhash::hkdf_expand_label(libhash::HashAlg::Sha256, [bor]k64, .str_from_bytes(long_lbl_b), [bor]k0, 16) || on(e) {
+        when(e) { is(libhash::HashError::InvalidLength(n)) { err_long_lbl = (n == 256); } * {} };
+        empty_vec
+    };
+    bad = bad + expect_true("HKDF boundaries (0, 8160, 16320, SHA384/SHA3/BLAKE3, context, overlong label)",
+        hk_bnd_ok
+        and .len(o0) == 0
+        and .len(o256_max) == 8160
+        and .len(o512_max) == 16320
+        and .len(o384) == 64
+        and .len(o3_256) == 64
+        and .len(ob3) == 64
+        and .len(lbl_ctx) == 32
+        and not libhash::ct_eq_bytes([bor]lbl_ctx, [bor]lbl_empty)
+        and err_long_lbl);
+
+    // Directory path error handling across all file hashers.
+    var[mut] dir256: bol = false;
+    var _d1: libhash::Digest32 = libhash::sha256_file("/tmp") || on(e) { when(e) { is(libhash::HashError::IoError(_s)) { dir256 = true; } * {} }; z32 };
+    var[mut] dir512: bol = false;
+    var _d2: libhash::Digest64 = libhash::sha512_file("/tmp") || on(e) { when(e) { is(libhash::HashError::IoError(_s)) { dir512 = true; } * {} }; z64 };
+    var[mut] dirb3: bol = false;
+    var _d3: libhash::Digest32 = libhash::blake3_file("/tmp") || on(e) { when(e) { is(libhash::HashError::IoError(_s)) { dirb3 = true; } * {} }; z32 };
+    var[mut] dirh: bol = false;
+    var _d4: vec[u8] = libhash::hash_file(libhash::HashAlg::Sha256, "/tmp") || on(e) { when(e) { is(libhash::HashError::IoError(_s)) { dirh = true; } * {} }; empty_vec };
+    var[mut] dircrc: bol = false;
+    var _d5: int = libhash::crc32_file("/tmp") || on(e) { when(e) { is(libhash::HashError::IoError(_s)) { dircrc = true; } * {} }; 0 };
+    bad = bad + expect_true("directory path reports IoError across all file hashers",
+        dir256 and dir512 and dirb3 and dirh and dircrc);
+
     return bad;
 };
 

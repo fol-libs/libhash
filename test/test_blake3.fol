@@ -256,6 +256,47 @@ pro[] test_blake3_xof_and_streaming(): int = {
         hd_h1 == "effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb"
         and hd.finalize_hex() == hd_h1);
 
+    // Official 131-byte XOF outputs for keyed and derive_key modes at len 0 and len 1025.
+    var hk0: libhash::Blake3 = libhash::blake3_new_keyed([bor]key);
+    var[mut] xk0: libhash::XofReader = libhash::blake3_finalize_xof([bor]hk0);
+    var ok0: vec[u8] = libhash::xof_read([mut, bor]xk0, 131) || on(_e) { empty_u8 };
+    var[mut] xk1025: libhash::XofReader = libhash::blake3_finalize_xof([bor]hk);
+    var ok1025: vec[u8] = libhash::xof_read([mut, bor]xk1025, 131) || on(_e) { empty_u8 };
+    var hd0: libhash::Blake3 = libhash::blake3_new_derive_key("BLAKE3 2019-12-27 16:29:52 test vectors context");
+    var[mut] xd0: libhash::XofReader = libhash::blake3_finalize_xof([bor]hd0);
+    var od0: vec[u8] = libhash::xof_read([mut, bor]xd0, 131) || on(_e) { empty_u8 };
+    var[mut] xd1025: libhash::XofReader = libhash::blake3_finalize_xof([bor]hd);
+    var od1025: vec[u8] = libhash::xof_read([mut, bor]xd1025, 131) || on(_e) { empty_u8 };
+    bad = bad + expect_true("blake3 keyed & derive_key 131B XOF vectors (len 0 & 1025)",
+        libhash::hex_encode_bytes([bor]ok0) == "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26b18171a2f22a4b94822c701f107153dba24918c4bae4d2945c20ece13387627d3b73cbf97b797d5e59948c7ef788f54372df45e45e4293c7dc18c1d41144a9758be58960856be1eabbe22c2653190de560ca3b2ac4aa692a9210694254c371e851bc8f"
+        and libhash::hex_encode_bytes([bor]ok1025) == "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69362396b77fdc0d2634a552970843722066c3c15902ae5097e00ff53f1e116f1cd5352720113a837ab2452cafbde4d54085d9cf5d21ca613071551b25d52e69d6c81123872b6f19cd3bc1333edf0c52b94de23ba772cf82636cff4542540a7738d5b930"
+        and libhash::hex_encode_bytes([bor]od0) == "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d905630c8be290dfcf3e6842f13bddd573c098c3f17361f1f206b8cad9d088aa4a3f746752c6b0ce6a83b0da81d59649257cdf8eb3e9f7d4998e41021fac119deefb896224ac99f860011f73609e6e0e4540f93b273e56547dfd3aa1a035ba6689d89a0"
+        and libhash::hex_encode_bytes([bor]od1025) == "effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb5d31013a167509e9066273ab6e2123bc835b408b067d88f96addb550d96b6852dad38e320b9d940f86db74d398c770f462118b35d2724efa13da97194491d96dd37c3c09cbef665953f2ee85ec83d88b88d11547a6f911c8217cca46defa2751e7f3ad");
+
+    // Long derive_key contexts (>64B and >1024B) + xof_fill appending onto a non-empty buffer.
+    var[mut] c70_b: vec[u8] = {};
+    var[mut] c1100_b: vec[u8] = {};
+    var[mut] ci: int = 0;
+    while (ci < 1100) {
+        var ch: u8 = libhash::bits::to_u8(65 + (ci % 26));
+        if (ci < 70) { c70_b.push(ch); };
+        c1100_b.push(ch);
+        ci = ci + 1;
+    };
+    var hello_b: vec[u8] = .str_bytes("hello");
+    var d_c70: libhash::Digest32 = libhash::blake3_derive_key(.str_from_bytes(c70_b), [bor]hello_b);
+    var d_c1100: libhash::Digest32 = libhash::blake3_derive_key(.str_from_bytes(c1100_b), [bor]hello_b);
+    var[mut] xfill: libhash::XofReader = libhash::blake3_finalize_xof([bor]h0);
+    var[mut] pref: vec[u8] = { 0xDE, 0xAD };
+    var[mut] fill_ok: bol = true;
+    libhash::xof_fill([mut, bor]xfill, [mut, bor]pref, 32) || on(_e) { fill_ok = false; };
+    bad = bad + expect_true("blake3 long derive_key contexts (>64B/>1024B) & xof_fill non-empty append",
+        d_c70.to_hex() == "62d1ad27135e110ff822c375eba852603dd660b0387b04bb62dc4f559cd64873"
+        and d_c1100.to_hex() == "54a9491c12d3d2040268965d161f54fbf7fda22f0d2d88696a6e4c64b82ab315"
+        and fill_ok
+        and .len(pref) == 34
+        and libhash::hex_encode_bytes([bor]pref) == ("dead" + libhash::blake3_hex("")));
+
     return bad;
 };
 

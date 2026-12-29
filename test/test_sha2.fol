@@ -170,6 +170,51 @@ pro[] test_sha384_sha512_and_512_256(): int = {
         libhash::sha384_hex(m56) == "3391fdddfc8dc7393707a65b1b4709397cf8b1d162af05abfe8f450de5f36bc6b0455a8520bc4e6f5fe95b1fe3c8452b"
         and libhash::sha512_256_hex(m56) == "bde8e1f9f19bb9fd3406c90ec6bc47bd36d8ada9f11880dbc8a22a7078b6a461");
 
+    // 64B and 128B padding boundary sweeps (byte-by-byte streaming vs one-shot).
+    var lens64: arr[int, 6] = { 55, 56, 57, 63, 64, 65 };
+    var[mut] p64_ok: bol = true;
+    var[mut] i64: int = 0;
+    while (i64 < 6) {
+        var n: int = lens64[i64];
+        var msg: vec[u8] = make_repeat_byte(99, n);
+        var[mut] s224: libhash::Sha224 = libhash::sha224_new();
+        var[mut] s256: libhash::Sha256 = libhash::sha256_new();
+        var[mut] j: int = 0;
+        while (j < n) {
+            libhash::sha224_update_slice([mut, bor]s224, [bor]msg, j, 1);
+            libhash::sha256_update_slice([mut, bor]s256, [bor]msg, j, 1);
+            j = j + 1;
+        };
+        if (s224.finalize_hex() != libhash::sha224_bytes_hex([bor]msg)) { p64_ok = false; };
+        if (s256.finalize_hex() != libhash::sha256_bytes_hex([bor]msg)) { p64_ok = false; };
+        i64 = i64 + 1;
+    };
+    var lens128: arr[int, 6] = { 111, 112, 113, 127, 128, 129 };
+    var[mut] p128_ok: bol = true;
+    var[mut] i128: int = 0;
+    while (i128 < 6) {
+        var n: int = lens128[i128];
+        var msg: vec[u8] = make_repeat_byte(100, n);
+        var[mut] s384: libhash::Sha384 = libhash::sha384_new();
+        var[mut] s512: libhash::Sha512 = libhash::sha512_new();
+        var[mut] s512_224: libhash::Sha512_224 = libhash::sha512_224_new();
+        var[mut] s512_256: libhash::Sha512_256 = libhash::sha512_256_new();
+        var[mut] j: int = 0;
+        while (j < n) {
+            libhash::sha384_update_slice([mut, bor]s384, [bor]msg, j, 1);
+            libhash::sha512_update_slice([mut, bor]s512, [bor]msg, j, 1);
+            libhash::sha512_224_update_slice([mut, bor]s512_224, [bor]msg, j, 1);
+            libhash::sha512_256_update_slice([mut, bor]s512_256, [bor]msg, j, 1);
+            j = j + 1;
+        };
+        if (s384.finalize_hex() != libhash::sha384_bytes_hex([bor]msg)) { p128_ok = false; };
+        if (s512.finalize_hex() != libhash::sha512_bytes_hex([bor]msg)) { p128_ok = false; };
+        if (s512_224.finalize_hex() != libhash::sha512_224_bytes_hex([bor]msg)) { p128_ok = false; };
+        if (s512_256.finalize_hex() != libhash::sha512_256_bytes_hex([bor]msg)) { p128_ok = false; };
+        i128 = i128 + 1;
+    };
+    bad = bad + expect_true("sha2 padding boundaries 55..65 and 111..129 byte-by-byte vs one-shot", p64_ok and p128_ok);
+
     return bad;
 };
 

@@ -166,6 +166,56 @@ pro[] test_hex_and_digests(): int = {
     };
     bad = bad + expect_true("digest32_from_hex wrong length reports InvalidLength(3)", bad_len_val == 3);
 
+    // All 6 digest widths: write_digest*_hex (lower/upper), from_hex, to_hex_upper, InvalidLength.
+    var b16: vec[u8] = make_seq_bytes(16);
+    var b20: vec[u8] = make_seq_bytes(20);
+    var b28: vec[u8] = make_seq_bytes(28);
+    var b48: vec[u8] = make_seq_bytes(48);
+    var b64: vec[u8] = make_seq_bytes(64);
+    var d16: libhash::Digest16 = libhash::digest16_from_bytes([bor]b16) || on(_e) { libhash::digest16_zero() };
+    var d20: libhash::Digest20 = libhash::digest20_from_bytes([bor]b20) || on(_e) { libhash::digest20_zero() };
+    var d28: libhash::Digest28 = libhash::digest28_from_bytes([bor]b28) || on(_e) { libhash::digest28_zero() };
+    var d48: libhash::Digest48 = libhash::digest48_from_bytes([bor]b48) || on(_e) { libhash::digest48_zero() };
+    var d64: libhash::Digest64 = libhash::digest64_from_bytes([bor]b64) || on(_e) { libhash::digest64_zero() };
+    var[mut] w16: vec[u8] = {};
+    var[mut] w20: vec[u8] = {};
+    var[mut] w28: vec[u8] = {};
+    var[mut] w32: vec[u8] = {};
+    var[mut] w48: vec[u8] = {};
+    var[mut] w64: vec[u8] = {};
+    libhash::write_digest16_hex([mut, bor]w16, [bor]d16, false);
+    libhash::write_digest20_hex([mut, bor]w20, [bor]d20, true);
+    libhash::write_digest28_hex([mut, bor]w28, [bor]d28, false);
+    libhash::write_digest32_hex([mut, bor]w32, [bor]d32, true);
+    libhash::write_digest48_hex([mut, bor]w48, [bor]d48, false);
+    libhash::write_digest64_hex([mut, bor]w64, [bor]d64, true);
+    var[mut] all_dig_ok: bol = true;
+    var p16: libhash::Digest16 = libhash::digest16_from_hex(d16.to_hex_upper()) || on(_e) { all_dig_ok = false; d16 };
+    var p20: libhash::Digest20 = libhash::digest20_from_hex(d20.to_hex_upper()) || on(_e) { all_dig_ok = false; d20 };
+    var p28: libhash::Digest28 = libhash::digest28_from_hex(d28.to_hex_upper()) || on(_e) { all_dig_ok = false; d28 };
+    var p48: libhash::Digest48 = libhash::digest48_from_hex(d48.to_hex_upper()) || on(_e) { all_dig_ok = false; d48 };
+    var p64: libhash::Digest64 = libhash::digest64_from_hex(d64.to_hex_upper()) || on(_e) { all_dig_ok = false; d64 };
+    var[mut] inv_cnt: int = 0;
+    var _i16: libhash::Digest16 = libhash::digest16_from_hex("00") || on(e) { when(e) { is(libhash::HashError::InvalidLength(_n)) { inv_cnt = inv_cnt + 1; } * {} }; d16 };
+    var _i20: libhash::Digest20 = libhash::digest20_from_hex("00") || on(e) { when(e) { is(libhash::HashError::InvalidLength(_n)) { inv_cnt = inv_cnt + 1; } * {} }; d20 };
+    var _i28: libhash::Digest28 = libhash::digest28_from_hex("00") || on(e) { when(e) { is(libhash::HashError::InvalidLength(_n)) { inv_cnt = inv_cnt + 1; } * {} }; d28 };
+    var _i48: libhash::Digest48 = libhash::digest48_from_hex("00") || on(e) { when(e) { is(libhash::HashError::InvalidLength(_n)) { inv_cnt = inv_cnt + 1; } * {} }; d48 };
+    var _i64: libhash::Digest64 = libhash::digest64_from_hex("00") || on(e) { when(e) { is(libhash::HashError::InvalidLength(_n)) { inv_cnt = inv_cnt + 1; } * {} }; d64 };
+    bad = bad + expect_true("all 6 digest widths write_*_hex, from_hex, to_hex_upper, InvalidLength",
+        all_dig_ok
+        and inv_cnt == 5
+        and .str_from_bytes(w16) == d16.to_hex()
+        and .str_from_bytes(w20) == d20.to_hex_upper()
+        and .str_from_bytes(w28) == d28.to_hex()
+        and .str_from_bytes(w32) == d32.to_hex_upper()
+        and .str_from_bytes(w48) == d48.to_hex()
+        and .str_from_bytes(w64) == d64.to_hex_upper()
+        and libhash::ct_eq_16([bor]d16, [bor]p16)
+        and libhash::ct_eq_20([bor]d20, [bor]p20)
+        and libhash::ct_eq_28([bor]d28, [bor]p28)
+        and libhash::ct_eq_48([bor]d48, [bor]p48)
+        and libhash::ct_eq_64([bor]d64, [bor]p64));
+
     return bad;
 };
 
@@ -356,6 +406,46 @@ pro[] test_metadata_and_errors(): int = {
         libhash::HashAlg::Sha256
     };
     bad = bad + expect_true("alg_from_name parses BLAKE3", parsed_ok and libhash::alg_name(p_b3) == "blake3");
+
+    // Exhaustive alg_from_name alias coverage across all 14 algorithms.
+    var aliases: arr[str, 16] = {
+        "sha-224", "sha-256", "sha-384", "sha-512",
+        "sha-512/224", "sha512_224", "sha-512/256", "sha512_256",
+        "sha3_224", "sha3_256", "sha3_384", "sha3_512",
+        "keccak-256", "b3", "sha-1", "md5",
+    };
+    var canonical: arr[str, 16] = {
+        "sha224", "sha256", "sha384", "sha512",
+        "sha512-224", "sha512-224", "sha512-256", "sha512-256",
+        "sha3-224", "sha3-256", "sha3-384", "sha3-512",
+        "keccak256", "blake3", "sha1", "md5",
+    };
+    var[mut] alias_ok: bol = true;
+    var[mut] ai: int = 0;
+    while (ai < 16) {
+        var parsed: libhash::HashAlg = libhash::alg_from_name(aliases[ai]) || on(_e) {
+            alias_ok = false;
+            libhash::HashAlg::Sha256
+        };
+        if (libhash::alg_name(parsed) != canonical[ai]) { alias_ok = false; };
+        ai = ai + 1;
+    };
+    bad = bad + expect_true("alg_from_name parses all 14 algorithms and aliases", alias_ok);
+
+    // Concrete Hasher protocol surface check across hashers.
+    var hs256: libhash::Sha256 = libhash::sha256_new();
+    var hs512_224: libhash::Sha512_224 = libhash::sha512_224_new();
+    var hs3: libhash::Sha3_256 = libhash::sha3_256_new();
+    var hsb3: libhash::Blake3 = libhash::blake3_new();
+    var hs1: libhash::Sha1 = libhash::sha1_new();
+    var hsm5: libhash::Md5 = libhash::md5_new();
+    bad = bad + expect_true("Hasher protocol methods across concrete hashers",
+        hs256.output_size() == 32 and hs256.block_size() == 64 and .len(hs256.finalize_vec()) == 32 and .len(hs256.finalize_hex()) == 64
+        and hs512_224.output_size() == 28 and hs512_224.block_size() == 128 and .len(hs512_224.finalize_vec()) == 28
+        and hs3.output_size() == 32 and hs3.block_size() == 136 and .len(hs3.finalize_vec()) == 32
+        and hsb3.output_size() == 32 and hsb3.block_size() == 64 and .len(hsb3.finalize_vec()) == 32
+        and hs1.output_size() == 20 and hs1.block_size() == 64 and .len(hs1.finalize_vec()) == 20
+        and hsm5.output_size() == 16 and hsm5.block_size() == 64 and .len(hsm5.finalize_vec()) == 16);
 
     var[mut] bad_alg_err: bol = false;
     var _p_bad: libhash::HashAlg = libhash::alg_from_name("rot13") || on(e) {

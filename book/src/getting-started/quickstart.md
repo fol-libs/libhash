@@ -12,7 +12,7 @@
 | Key derivation from high-entropy secrets | `hkdf_derive` / `hkdf_expand_label` or `blake3_derive_key` | Structured domain separation and length bounds. |
 | Hash tables, Bloom filters, sharding | `xxh3_64` / `xxh3_128` | High throughput and strong avalanche across all input sizes. |
 | DoS-resistant keyed hash tables | `siphash24` / `siphash13` | 128-bit keyed PRF resisting hash-flooding attacks. |
-| Storage / WAL / archive integrity | `crc32_castagnoli`, `crc32_ieee`, `adler32`, `crc64_ecma` | Fast slicing-by-8 LUTs and `O(log n)` `crc32_combine`. |
+| Storage / WAL / archive integrity | `crc32_castagnoli`, `crc32_ieee`, `adler32`, `crc64_ecma` | Fast slicing-by-8 LUTs and `O(log n)` `crc32_combine` / `crc64_combine`. |
 | Legacy Git v1 / STUN / TURN compat only | `sha1`, `md5` | Do not use for new collision-resistant security designs. |
 
 ## End-to-End Example

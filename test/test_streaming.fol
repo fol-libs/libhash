@@ -66,6 +66,7 @@ pro[] test_streaming_crypto_and_xofs(): int = {
     bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha256);
     bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha384);
     bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha512);
+    bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha512_224);
     bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha512_256);
     bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha3_224);
     bad = bad + sweep_crypto_alg([bor]buf, libhash::HashAlg::Sha3_256);

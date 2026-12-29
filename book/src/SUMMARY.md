@@ -7,7 +7,7 @@
 - [Quickstart & Algorithm Selection](getting-started/quickstart.md)
 
 # Cryptographic Hashing
-- [SHA-2 Family (SHA-224/256/384/512/512-256)](crypto/sha2.md)
+- [SHA-2 Family (SHA-224/256/384/512/512-224/512-256)](crypto/sha2.md)
 - [SHA-3, Keccak-256 & SHAKE XOFs](crypto/sha3.md)
 - [BLAKE3, Keyed Mode, Key Derivation & Seekable XOF](crypto/blake3.md)
 - [Legacy Compatibility (SHA-1 & MD5)](crypto/legacy.md)

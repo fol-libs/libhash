@@ -58,6 +58,31 @@ std[exp] Hasher: pro = {
     fun finalize_hex(): str;
 };
 
+fun hasher_check_contract(H: Hasher)(hasher: H): bol = {
+    var out_sz: int = hasher.output_size();
+    var blk_sz: int = hasher.block_size();
+    var fv: vec[u8] = hasher.finalize_vec();
+    var fh: str = hasher.finalize_hex();
+    return out_sz > 0 and blk_sz >= 64 and .len(fv) == out_sz and .len(fh) == (out_sz * 2);
+};
+
+fun hasher_static_conformance_check(): bol = {
+    return hasher_check_contract(sha224_new())
+    and hasher_check_contract(sha256_new())
+    and hasher_check_contract(sha384_new())
+    and hasher_check_contract(sha512_new())
+    and hasher_check_contract(sha512_224_new())
+    and hasher_check_contract(sha512_256_new())
+    and hasher_check_contract(sha3_224_new())
+    and hasher_check_contract(sha3_256_new())
+    and hasher_check_contract(sha3_384_new())
+    and hasher_check_contract(sha3_512_new())
+    and hasher_check_contract(keccak256_new())
+    and hasher_check_contract(blake3_new())
+    and hasher_check_contract(sha1_new())
+    and hasher_check_contract(md5_new());
+};
+
 fun[exp] umul128(a: int, b: int): Hash128 = {
     var p: bits::U128 = bits::umul128(a, b);
     return { lo = p.lo, hi = p.hi };
@@ -164,6 +189,10 @@ fun[exp] blake3_tree_max_depth(input_bits: int, chunk_bits: int): int = {
     return input_bits - chunk_bits;
 };
 
+fun[exp] blake3_cv_stack_limit(): int = {
+    return BLAKE3_MAX_CV_STACK;
+};
+
 thm[exp] alg_output_size_positive(a: HashAlg):
 alg_output_size(a) == 16 or alg_output_size(a) == 20 or alg_output_size(a) == 28
 or alg_output_size(a) == 32 or alg_output_size(a) == 48 or alg_output_size(a) == 64 = prf {
@@ -190,8 +219,8 @@ hkdf_max_len(a) == 255 * alg_output_size(a) and hkdf_max_len(a) <= 16320 = prf {
 };
 
 thm[exp] blake3_cv_stack_bound(bits_in: int):
-10 <= bits_in and bits_in <= 64 -> blake3_tree_max_depth(bits_in, 10) <= 54 = prf {
+10 <= bits_in and bits_in <= 64 -> blake3_tree_max_depth(bits_in, 10) <= blake3_cv_stack_limit() = prf {
     fix h;
-    unf blake3_tree_max_depth;
+    unf blake3_tree_max_depth, blake3_cv_stack_limit;
     lia;
 };

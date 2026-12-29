@@ -1,6 +1,6 @@
 # BLAKE3, Keyed Mode, Key Derivation & Seekable XOF
 
-`libhash` provides a complete pure-FOL implementation of [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) supporting all three domain-separated modes (standard hashing, keyed MAC, key derivation) and a seekable extendable-output reader (`XofReader`).
+`libhash` provides a complete pure-FOL implementation of [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) supporting all three domain-separated modes (standard hashing, keyed MAC, key derivation) and an overflow-safe seekable extendable-output reader (`XofReader`).
 
 All outputs are verified bit-for-bit against the official `BLAKE3-team/BLAKE3` test vectors from `0` to `102,400` bytes (spanning empty inputs, sub-block, multi-block, single-chunk, and deep multi-chunk Merkle trees).
 
@@ -16,7 +16,7 @@ All three modes produce completely domain-separated outputs via BLAKE3's flags (
 
 ## Standard Hashing & Streaming
 
-`Blake3` conforms to `Hasher` (`output_size() == 32`, `block_size() == 64`) and stores its entire Merkle chaining-value stack inline (`arr[arr[int, 8], 54]`, formally bounded by `thm blake3_cv_stack_bound` for inputs up to `2^64 - 1` bytes):
+`Blake3` conforms to `Hasher` (`output_size() == 32`, `block_size() == 64`) and stores its entire Merkle chaining-value stack inline (`arr[arr[int, 8], 54]`, formally bounded by `thm blake3_cv_stack_bound` against `BLAKE3_MAX_CV_STACK` for inputs up to `2^64 - 1` bytes):
 
 ```fol
 use hash: pkg = {"libhash"};
@@ -32,7 +32,7 @@ pro hash_manifest(parts[bor]: vec[vec[u8]]): hash::Digest32 = {
 };
 ```
 
-For files, use `hash::blake3_file(path): Digest32 / HashError` (streams in 64 KiB chunks).
+For files, use `hash::blake3_file(path): Digest32 / HashError` (streams directly on concrete `Blake3` in 64 KiB chunks).
 
 ## Keyed MAC Mode
 
@@ -47,7 +47,7 @@ fun verify_b3_mac(key[bor]: arr[u8, 32], msg[bor]: vec[u8], expected[bor]: hash:
 };
 ```
 
-Always compare tags with `ct_eq_32`, never `==`.
+Always compare tags with `ct_eq_32`, never `==`. When done with a keyed or key-derivation `Blake3` instance, call `blake3_zeroize([mut, bor]h)` to wipe key words, flags, chunk state, and CV stack slots in place.
 
 ## Key Derivation Mode (`derive_key`)
 
@@ -65,25 +65,26 @@ When streaming `blake3_new_derive_key(context)`, calling `blake3_reset([mut, bor
 
 ## Seekable XOF Output (`XofReader`)
 
-Calling `blake3_finalize_xof([bor]h)` returns a seekable `XofReader` (non-destructively; `h` can still be updated afterward). `XofReader` supports random-access seeking via `xof_seek` and incremental reads via `xof_read` or `xof_fill`:
+Calling `blake3_finalize_xof([bor]h)` returns a seekable `XofReader` (non-destructively; `h` can still be updated afterward). `XofReader` supports random-access seeking via `xof_seek` and incremental reads via `xof_read` or `xof_fill`, all guarded against negative offsets/counts and signed 64-bit overflow via `HashError::LimitExceeded`:
 
 ```fol
 use hash: pkg = {"libhash"};
 
-pro read_xof_slices(seed[bor]: vec[u8]): vec[u8] = {
+pro read_xof_slices(seed[bor]: vec[u8]): vec[u8] / hash::HashError = {
     var[mut] h: hash::Blake3 = hash::blake3_new();
     hash::blake3_update([mut, bor]h, seed);
 
     var[mut] reader: hash::XofReader = hash::blake3_finalize_xof([bor]h);
     // Jump directly to byte offset 1024 without computing blocks 0..15.
-    hash::xof_seek([mut, bor]reader, 1024);
-    var[mut] out: vec[u8] = hash::xof_read([mut, bor]reader, 64);
+    hash::xof_seek([mut, bor]reader, 1024) || report;
+    var[mut] out: vec[u8] = hash::xof_read([mut, bor]reader, 64) || report;
 
     // Append another 64 bytes into an existing buffer without allocating a new vec.
-    hash::xof_fill([mut, bor]reader, [mut, bor]out, 64);
+    hash::xof_fill([mut, bor]reader, [mut, bor]out, 64) || report;
     return out;
 };
 ```
 
-- `xof_seek` clamps negative positions to `0`.
+- `xof_seek(r, position)` reports `HashError::LimitExceeded` when `position < 0`.
+- `xof_fill(r, out, count)` and `xof_read(r, count)` report `HashError::LimitExceeded` when `count < 0` or `r.pos + count` / `.len(out) + count` would overflow signed 64-bit `int`.
 - `XofReader` caches the current 64-byte root output block (`cached_block`, `cached_counter`) so small consecutive reads within the same 64-byte block avoid redundant compressions.
