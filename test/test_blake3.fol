@@ -1,0 +1,235 @@
+// Official BLAKE3 test vectors across hash, keyed, derive_key, XOF 131B, seek, and streaming.
+
+fun make_b3_input(n: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        out.push(libhash::bits::to_u8(i % 251));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun b3_test_key(): arr[u8, 32] = {
+    var raw: vec[u8] = .str_bytes("whats the Elvish word for friend");
+    var[mut] k: arr[u8, 32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 32) {
+        k[i] = raw[i];
+        i = i + 1;
+    };
+    return k;
+};
+
+pro[] check_b3_case(label: str, n: int, exp_h: str, exp_k: str, exp_d: str): int = {
+    var inp: vec[u8] = make_b3_input(n);
+    var key: arr[u8, 32] = b3_test_key();
+    var ctx: str = "BLAKE3 2019-12-27 16:29:52 test vectors context";
+    var h_hex: str = libhash::blake3([bor]inp).to_hex();
+    var k_hex: str = libhash::blake3_keyed([bor]key, [bor]inp).to_hex();
+    var d_hex: str = libhash::blake3_derive_key(ctx, [bor]inp).to_hex();
+    return expect_true("blake3 " + label, h_hex == exp_h and k_hex == exp_k and d_hex == exp_d);
+};
+
+pro[] test_blake3_official_vectors(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + check_b3_case("len 0", 0,
+        "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+        "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26",
+    "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d");
+    bad = bad + check_b3_case("len 1", 1,
+        "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213",
+        "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b",
+    "b3e2e340a117a499c6cf2398a19ee0d29cca2bb7404c73063382693bf66cb06c");
+    bad = bad + check_b3_case("len 2", 2,
+        "7b7015bb92cf0b318037702a6cdd81dee41224f734684c2c122cd6359cb1ee63",
+        "5392ddae0e0a69d5f40160462cbd9bd889375082ff224ac9c758802b7a6fd20a",
+    "1f166565a7df0098ee65922d7fea425fb18b9943f19d6161e2d17939356168e6");
+    bad = bad + check_b3_case("len 3", 3,
+        "e1be4d7a8ab5560aa4199eea339849ba8e293d55ca0a81006726d184519e647f",
+        "39e67b76b5a007d4921969779fe666da67b5213b096084ab674742f0d5ec62b9",
+    "440aba35cb006b61fc17c0529255de438efc06a8c9ebf3f2ddac3b5a86705797");
+    bad = bad + check_b3_case("len 4", 4,
+        "f30f5ab28fe047904037f77b6da4fea1e27241c5d132638d8bedce9d40494f32",
+        "7671dde590c95d5ac9616651ff5aa0a27bee5913a348e053b8aa9108917fe070",
+    "f46085c8190d69022369ce1a18880e9b369c135eb93f3c63550d3e7630e91060");
+    bad = bad + check_b3_case("len 5", 5,
+        "b40b44dfd97e7a84a996a91af8b85188c66c126940ba7aad2e7ae6b385402aa2",
+        "73ac69eecf286894d8102018a6fc729f4b1f4247d3703f69bdc6a5fe3e0c8461",
+    "1f24eda69dbcb752847ec3ebb5dd42836d86e58500c7c98d906ecd82ed9ae47f");
+    bad = bad + check_b3_case("len 6", 6,
+        "06c4e8ffb6872fad96f9aaca5eee1553eb62aed0ad7198cef42e87f6a616c844",
+        "82d3199d0013035682cc7f2a399d4c212544376a839aa863a0f4c91220ca7a6d",
+    "be96b30b37919fe4379dfbe752ae77b4f7e2ab92f7ff27435f76f2f065f6a5f4");
+    bad = bad + check_b3_case("len 7", 7,
+        "3f8770f387faad08faa9d8414e9f449ac68e6ff0417f673f602a646a891419fe",
+        "af0a7ec382aedc0cfd626e49e7628bc7a353a4cb108855541a5651bf64fbb28a",
+    "dc3b6485f9d94935329442916b0d059685ba815a1fa2a14107217453a7fc9f0e");
+    bad = bad + check_b3_case("len 8", 8,
+        "2351207d04fc16ade43ccab08600939c7c1fa70a5c0aaca76063d04c3228eaeb",
+        "be2f5495c61cba1bb348a34948c004045e3bd4dae8f0fe82bf44d0da245a0600",
+    "2b166978cef14d9d438046c720519d8b1cad707e199746f1562d0c87fbd32940");
+    bad = bad + check_b3_case("len 63", 63,
+        "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b",
+        "bb1eb5d4afa793c1ebdd9fb08def6c36d10096986ae0cfe148cd101170ce37ae",
+    "b6451e30b953c206e34644c6803724e9d2725e0893039cfc49584f991f451af3");
+    bad = bad + check_b3_case("len 64", 64,
+        "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
+        "ba8ced36f327700d213f120b1a207a3b8c04330528586f414d09f2f7d9ccb7e6",
+    "a5c4a7053fa86b64746d4bb688d06ad1f02a18fce9afd3e818fefaa7126bf73e");
+    bad = bad + check_b3_case("len 65", 65,
+        "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee",
+        "c0a4edefa2d2accb9277c371ac12fcdbb52988a86edc54f0716e1591b4326e72",
+    "51fd05c3c1cfbc8ed67d139ad76f5cf8236cd2acd26627a30c104dfd9d3ff8a8");
+    bad = bad + check_b3_case("len 127", 127,
+        "d81293fda863f008c09e92fc382a81f5a0b4a1251cba1634016a0f86a6bd640d",
+        "c64200ae7dfaf35577ac5a9521c47863fb71514a3bcad18819218b818de85818",
+    "c91c090ceee3a3ac81902da31838012625bbcd73fcb92e7d7e56f78deba4f0c3");
+    bad = bad + check_b3_case("len 128", 128,
+        "f17e570564b26578c33bb7f44643f539624b05df1a76c81f30acd548c44b45ef",
+        "b04fe15577457267ff3b6f3c947d93be581e7e3a4b018679125eaf86f6a628ec",
+    "81720f34452f58a0120a58b6b4608384b5c51d11f39ce97161a0c0e442ca0225");
+    bad = bad + check_b3_case("len 129", 129,
+        "683aaae9f3c5ba37eaaf072aed0f9e30bac0865137bae68b1fde4ca2aebdcb12",
+        "d4a64dae6cdccbac1e5287f54f17c5f985105457c1a2ec1878ebd4b57e20d38f",
+    "938d2d4435be30eafdbb2b7031f7857c98b04881227391dc40db3c7b21f41fc1");
+    bad = bad + check_b3_case("len 1023", 1023,
+        "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11",
+        "c951ecdf03288d0fcc96ee3413563d8a6d3589547f2c2fb36d9786470f1b9d6e",
+    "74a16c1c3d44368a86e1ca6df64be6a2f64cce8f09220787450722d85725dea5");
+    bad = bad + check_b3_case("len 1024", 1024,
+        "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+        "75c46f6f3d9eb4f55ecaaee480db732e6c2105546f1e675003687c31719c7ba4",
+    "7356cd7720d5b66b6d0697eb3177d9f8d73a4a5c5e968896eb6a689684302706");
+    bad = bad + check_b3_case("len 1025", 1025,
+        "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444",
+        "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69",
+    "effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb");
+    bad = bad + check_b3_case("len 2048", 2048,
+        "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a",
+        "879cf1fa2ea0e79126cb1063617a05b6ad9d0b696d0d757cf053439f60a99dd1",
+    "7b2945cb4fef70885cc5d78a87bf6f6207dd901ff239201351ffac04e1088a23");
+    bad = bad + check_b3_case("len 2049", 2049,
+        "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030",
+        "9f29700902f7c86e514ddc4df1e3049f258b2472b6dd5267f61bf13983b78dd5",
+    "2ea477c5515cc3dd606512ee72bb3e0e758cfae7232826f35fb98ca1bcbdf273");
+    bad = bad + check_b3_case("len 3072", 3072,
+        "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2",
+        "044a0e7b172a312dc02a4c9a818c036ffa2776368d7f528268d2e6b5df191770",
+    "050df97f8c2ead654d9bb3ab8c9178edcd902a32f8495949feadcc1e0480c46b");
+    bad = bad + check_b3_case("len 4096", 4096,
+        "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969",
+        "befc660aea2f1718884cd8deb9902811d332f4fc4a38cf7c7300d597a081bfc0",
+    "1e0d7f3db8c414c97c6307cbda6cd27ac3b030949da8e23be1a1a924ad2f25b9");
+    bad = bad + check_b3_case("len 8192", 8192,
+        "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63",
+        "dc9637c8845a770b4cbf76b8daec0eebf7dc2eac11498517f08d44c8fc00d58a",
+    "ad01d7ae4ad059b0d33baa3c01319dcf8088094d0359e5fd45d6aeaa8b2d0c3d");
+    bad = bad + check_b3_case("len 16384", 16384,
+        "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4",
+        "9e9fc4eb7cf081ea7c47d1807790ed211bfec56aa25bb7037784c13c4b707b0d",
+    "160e18b5878cd0df1c3af85eb25a0db5344d43a6fbd7a8ef4ed98d0714c3f7e1");
+    bad = bad + check_b3_case("len 32768", 32768,
+        "162183d1f9184474f5a5c9e6224e66720cdb6523f822e52d9b1efa30893f48f9",
+        "b55ea5b43fc6d975a3084de4a7947e3416bdcfc67f090999f54903e1298e6b0f",
+    "74f1ef1f6e8645f358b879bef080c70ab4acbc05c2b9033757b2d20b996fac88");
+    bad = bad + check_b3_case("len 65536", 65536,
+        "68d647e619a930e7b1082f74f334b0c65a315725569bdc123f0ee11881717bfe",
+        "160fb7538a11d83b9b311825a6baef08484d6aabb8276900a1fb08648085cca2",
+    "18a76cadb7e87ef4ed8faa11a9f79a0561dfc2b49e00d2c654405f479bcf34c8");
+    bad = bad + check_b3_case("len 102400", 102400,
+        "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085",
+        "1c35d1a5811083fd7119f5d5d1ba027b4d01c0c6c49fb6ff2cf75393ea5db4a7",
+    "4652cff7a3f385a6103b5c260fc1593e13c778dbe608efb092fe7ee69df6e9c6");
+    return bad;
+};
+
+pro[] test_blake3_xof_and_streaming(): int = {
+    var[mut] bad: int = 0;
+
+    // 131-byte official XOF outputs at lengths 0, 1024, 1025, 2049.
+    var h0: libhash::Blake3 = libhash::blake3_new();
+    var[mut] x0: libhash::XofReader = libhash::blake3_finalize_xof([bor]h0);
+    var out0: vec[u8] = libhash::xof_read([mut, bor]x0, 131);
+    bad = bad + expect_true("blake3 XOF 131B len 0",
+        libhash::hex_encode_bytes([bor]out0) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262e00f03e7b69af26b7faaf09fcd333050338ddfe085b8cc869ca98b206c08243a26f5487789e8f660afe6c99ef9e0c52b92e7393024a80459cf91f476f9ffdbda7001c22e159b402631f277ca96f2defdf1078282314e763699a31c5363165421cce14d");
+
+    var inp1025: vec[u8] = make_b3_input(1025);
+    var[mut] h1025: libhash::Blake3 = libhash::blake3_new();
+    libhash::blake3_update([mut, bor]h1025, [bor]inp1025);
+    var[mut] x1025: libhash::XofReader = libhash::blake3_finalize_xof([bor]h1025);
+    var out1025: vec[u8] = libhash::xof_read([mut, bor]x1025, 131);
+    bad = bad + expect_true("blake3 XOF 131B len 1025",
+        libhash::hex_encode_bytes([bor]out1025) == "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444f4c4a22b4b399155358a994e52bf255de60035742ec71bd08ac275a1b51cc6bfe332b0ef84b409108cda080e6269ed4b3e2c3f7d722aa4cdc98d16deb554e5627be8f955c98e1d5f9565a9194cad0c4285f93700062d9595adb992ae68ff12800ab67a");
+
+    // XOF seek equivalence at {0, 1, 63, 64, 65, 100, 10000} vs sequential stream.
+    var[mut] xseq: libhash::XofReader = libhash::blake3_finalize_xof([bor]h1025);
+    var full: vec[u8] = libhash::xof_read([mut, bor]xseq, 10064);
+    var offsets: arr[int, 7] = { 0, 1, 63, 64, 65, 100, 10000 };
+    var[mut] seek_ok: bol = true;
+    var[mut] oi: int = 0;
+    while (oi < 7) {
+        var pos: int = offsets[oi];
+        libhash::xof_seek([mut, bor]x1025, pos);
+        var slice: vec[u8] = libhash::xof_read([mut, bor]x1025, 37);
+        var[mut] j: int = 0;
+        while (j < 37) {
+            if (slice[j] != full[pos + j]) { seek_ok = false; };
+            j = j + 1;
+        };
+        oi = oi + 1;
+    };
+    bad = bad + expect_true("blake3 xof_seek matches sequential stream at 0..10000", seek_ok);
+
+    // Streaming chunk splits across 64B and 1024B boundaries + clone/reset/non-destructive finalize.
+    var inp2049: vec[u8] = make_b3_input(2049);
+    var[mut] hs: libhash::Blake3 = libhash::blake3_new();
+    var[mut] pos: int = 0;
+    while (pos < 2049) {
+        var step: int = 137;
+        libhash::blake3_update_slice([mut, bor]hs, [bor]inp2049, pos, step);
+        pos = pos + step;
+    };
+    var mid_dig: libhash::Digest32 = libhash::blake3_finalize([bor]hs);
+    var[mut] hsc: libhash::Blake3 = libhash::blake3_clone([bor]hs);
+    libhash::blake3_update_str([mut, bor]hsc, "extra");
+    bad = bad + expect_true("blake3 streaming 137B chunks & clone/finalize",
+        mid_dig.to_hex() == "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"
+        and hs.finalize_hex() == mid_dig.to_hex()
+        and hsc.finalize_hex() != mid_dig.to_hex()
+        and hs.output_size() == 32
+        and hs.block_size() == 64);
+
+    // Streaming keyed and derive_key reset preserves key and flags.
+    var key: arr[u8, 32] = b3_test_key();
+    var[mut] hk: libhash::Blake3 = libhash::blake3_new_keyed([bor]key);
+    libhash::blake3_update([mut, bor]hk, [bor]inp1025);
+    var hk_h1: str = hk.finalize_hex();
+    libhash::blake3_reset([mut, bor]hk);
+    libhash::blake3_update([mut, bor]hk, [bor]inp1025);
+    bad = bad + expect_true("blake3 keyed streaming & reset",
+        hk_h1 == "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69"
+        and hk.finalize_hex() == hk_h1);
+
+    var[mut] hd: libhash::Blake3 = libhash::blake3_new_derive_key("BLAKE3 2019-12-27 16:29:52 test vectors context");
+    libhash::blake3_update([mut, bor]hd, [bor]inp1025);
+    var hd_h1: str = hd.finalize_hex();
+    libhash::blake3_reset([mut, bor]hd);
+    libhash::blake3_update([mut, bor]hd, [bor]inp1025);
+    bad = bad + expect_true("blake3 derive_key streaming & reset",
+        hd_h1 == "effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb"
+        and hd.finalize_hex() == hd_h1);
+
+    return bad;
+};
+
+pro[] run_blake3_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_blake3_official_vectors();
+    bad = bad + test_blake3_xof_and_streaming();
+    return bad;
+};

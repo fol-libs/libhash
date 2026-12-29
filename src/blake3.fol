@@ -1,0 +1,575 @@
+// BLAKE3 cryptographic hash, keyed MAC, key derivation, and seekable XOF.
+
+con B3_CHUNK_START: int = 1;
+con B3_CHUNK_END: int = 2;
+con B3_PARENT: int = 4;
+con B3_ROOT: int = 8;
+con B3_KEYED_HASH: int = 16;
+con B3_DERIVE_KEY_CONTEXT: int = 32;
+con B3_DERIVE_KEY_MATERIAL: int = 64;
+
+fun b3_iv(): arr[int, 8] = {
+    return {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    };
+};
+
+fun zero_cv_stack(): arr[arr[int, 8], 54] = {
+    var z: arr[int, 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    return {
+        z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z,
+        z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z,
+        z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z,
+    };
+};
+
+fun b3_words_from_block(block[bor]: arr[u8, 64]): arr[int, 16] = {
+    var[mut] w: arr[int, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 16) {
+        var o: int = i * 4;
+        w[i] = bits::read_le32_bytes(block[o], block[o + 1], block[o + 2], block[o + 3]);
+        i = i + 1;
+    };
+    return w;
+};
+
+fun b3_words_from_key(key[bor]: arr[u8, 32]): arr[int, 8] = {
+    var[mut] w: arr[int, 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var o: int = i * 4;
+        w[i] = bits::read_le32_bytes(key[o], key[o + 1], key[o + 2], key[o + 3]);
+        i = i + 1;
+    };
+    return w;
+};
+
+fun b3_words16_to_bytes(w: arr[int, 16]): arr[u8, 64] = {
+    var[mut] out: arr[u8, 64] = zero_buf64();
+    var[mut] i: int = 0;
+    while (i < 16) {
+        var v: int = w[i];
+        var o: int = i * 4;
+        out[o] = bits::to_u8(v);
+        out[o + 1] = bits::to_u8(.ushr(v, 8));
+        out[o + 2] = bits::to_u8(.ushr(v, 16));
+        out[o + 3] = bits::to_u8(.ushr(v, 24));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun b3_words8_to_digest32(w: arr[int, 8]): Digest32 = {
+    var[mut] out: arr[u8, 32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var v: int = w[i];
+        var o: int = i * 4;
+        out[o] = bits::to_u8(v);
+        out[o + 1] = bits::to_u8(.ushr(v, 8));
+        out[o + 2] = bits::to_u8(.ushr(v, 16));
+        out[o + 3] = bits::to_u8(.ushr(v, 24));
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+// 7-round BLAKE3 compression function returning 16 32-bit output words.
+fun b3_compress(
+    cv: arr[int, 8],
+    block_words: arr[int, 16],
+    counter: int,
+    block_len: int,
+    flags: int,
+): arr[int, 16] = {
+    var iv: arr[int, 8] = b3_iv();
+    var[mut] s: arr[int, 16] = {
+        cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
+        iv[0], iv[1], iv[2], iv[3],
+        bits::mask32(counter), bits::mask32(.ushr(counter, 32)),
+        block_len, flags,
+    };
+    var[mut] m: arr[int, 16] = block_words;
+    var[mut] r: int = 0;
+    while (r < 7) {
+        // Column quarter-rounds.
+        s[0] = bits::add32(bits::add32(s[0], s[4]), m[0]);
+        s[12] = bits::rotr32(.bit_xor(s[12], s[0]), 16);
+        s[8] = bits::add32(s[8], s[12]);
+        s[4] = bits::rotr32(.bit_xor(s[4], s[8]), 12);
+        s[0] = bits::add32(bits::add32(s[0], s[4]), m[1]);
+        s[12] = bits::rotr32(.bit_xor(s[12], s[0]), 8);
+        s[8] = bits::add32(s[8], s[12]);
+        s[4] = bits::rotr32(.bit_xor(s[4], s[8]), 7);
+
+        s[1] = bits::add32(bits::add32(s[1], s[5]), m[2]);
+        s[13] = bits::rotr32(.bit_xor(s[13], s[1]), 16);
+        s[9] = bits::add32(s[9], s[13]);
+        s[5] = bits::rotr32(.bit_xor(s[5], s[9]), 12);
+        s[1] = bits::add32(bits::add32(s[1], s[5]), m[3]);
+        s[13] = bits::rotr32(.bit_xor(s[13], s[1]), 8);
+        s[9] = bits::add32(s[9], s[13]);
+        s[5] = bits::rotr32(.bit_xor(s[5], s[9]), 7);
+
+        s[2] = bits::add32(bits::add32(s[2], s[6]), m[4]);
+        s[14] = bits::rotr32(.bit_xor(s[14], s[2]), 16);
+        s[10] = bits::add32(s[10], s[14]);
+        s[6] = bits::rotr32(.bit_xor(s[6], s[10]), 12);
+        s[2] = bits::add32(bits::add32(s[2], s[6]), m[5]);
+        s[14] = bits::rotr32(.bit_xor(s[14], s[2]), 8);
+        s[10] = bits::add32(s[10], s[14]);
+        s[6] = bits::rotr32(.bit_xor(s[6], s[10]), 7);
+
+        s[3] = bits::add32(bits::add32(s[3], s[7]), m[6]);
+        s[15] = bits::rotr32(.bit_xor(s[15], s[3]), 16);
+        s[11] = bits::add32(s[11], s[15]);
+        s[7] = bits::rotr32(.bit_xor(s[7], s[11]), 12);
+        s[3] = bits::add32(bits::add32(s[3], s[7]), m[7]);
+        s[15] = bits::rotr32(.bit_xor(s[15], s[3]), 8);
+        s[11] = bits::add32(s[11], s[15]);
+        s[7] = bits::rotr32(.bit_xor(s[7], s[11]), 7);
+
+        // Diagonal quarter-rounds.
+        s[0] = bits::add32(bits::add32(s[0], s[5]), m[8]);
+        s[15] = bits::rotr32(.bit_xor(s[15], s[0]), 16);
+        s[10] = bits::add32(s[10], s[15]);
+        s[5] = bits::rotr32(.bit_xor(s[5], s[10]), 12);
+        s[0] = bits::add32(bits::add32(s[0], s[5]), m[9]);
+        s[15] = bits::rotr32(.bit_xor(s[15], s[0]), 8);
+        s[10] = bits::add32(s[10], s[15]);
+        s[5] = bits::rotr32(.bit_xor(s[5], s[10]), 7);
+
+        s[1] = bits::add32(bits::add32(s[1], s[6]), m[10]);
+        s[12] = bits::rotr32(.bit_xor(s[12], s[1]), 16);
+        s[11] = bits::add32(s[11], s[12]);
+        s[6] = bits::rotr32(.bit_xor(s[6], s[11]), 12);
+        s[1] = bits::add32(bits::add32(s[1], s[6]), m[11]);
+        s[12] = bits::rotr32(.bit_xor(s[12], s[1]), 8);
+        s[11] = bits::add32(s[11], s[12]);
+        s[6] = bits::rotr32(.bit_xor(s[6], s[11]), 7);
+
+        s[2] = bits::add32(bits::add32(s[2], s[7]), m[12]);
+        s[13] = bits::rotr32(.bit_xor(s[13], s[2]), 16);
+        s[8] = bits::add32(s[8], s[13]);
+        s[7] = bits::rotr32(.bit_xor(s[7], s[8]), 12);
+        s[2] = bits::add32(bits::add32(s[2], s[7]), m[13]);
+        s[13] = bits::rotr32(.bit_xor(s[13], s[2]), 8);
+        s[8] = bits::add32(s[8], s[13]);
+        s[7] = bits::rotr32(.bit_xor(s[7], s[8]), 7);
+
+        s[3] = bits::add32(bits::add32(s[3], s[4]), m[14]);
+        s[14] = bits::rotr32(.bit_xor(s[14], s[3]), 16);
+        s[9] = bits::add32(s[9], s[14]);
+        s[4] = bits::rotr32(.bit_xor(s[4], s[9]), 12);
+        s[3] = bits::add32(bits::add32(s[3], s[4]), m[15]);
+        s[14] = bits::rotr32(.bit_xor(s[14], s[3]), 8);
+        s[9] = bits::add32(s[9], s[14]);
+        s[4] = bits::rotr32(.bit_xor(s[4], s[9]), 7);
+
+        if (r < 6) {
+            var nm: arr[int, 16] = {
+                m[2], m[6], m[3], m[10], m[7], m[0], m[4], m[13],
+                m[1], m[11], m[12], m[5], m[9], m[14], m[15], m[8],
+            };
+            m = nm;
+        };
+        r = r + 1;
+    };
+    var[mut] i: int = 0;
+    while (i < 8) {
+        s[i] = .bit_xor(s[i], s[i + 8]);
+        s[i + 8] = .bit_xor(s[i + 8], cv[i]);
+        i = i + 1;
+    };
+    return s;
+};
+
+fun b3_first8(w: arr[int, 16]): arr[int, 8] = {
+    return { w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7] };
+};
+
+fun b3_parent_block_words(left: arr[int, 8], right: arr[int, 8]): arr[int, 16] = {
+    return {
+        left[0], left[1], left[2], left[3], left[4], left[5], left[6], left[7],
+        right[0], right[1], right[2], right[3], right[4], right[5], right[6], right[7],
+    };
+};
+
+fun b3_parent_cv(left: arr[int, 8], right: arr[int, 8], key_words: arr[int, 8], flags: int): arr[int, 8] = {
+    var bw: arr[int, 16] = b3_parent_block_words(left, right);
+    return b3_first8(b3_compress(key_words, bw, 0, 64, .bit_or(B3_PARENT, flags)));
+};
+
+// Public BLAKE3 state records and seekable XOF reader.
+typ[exp] Blake3ChunkState: rec = {
+    cv: arr[int, 8],
+    chunk_counter: int,
+    block: arr[u8, 64],
+    block_len: int,
+    blocks_compressed: int,
+    flags: int,
+};
+
+typ[exp] Blake3()(Hasher): rec = {
+    chunk_state: Blake3ChunkState,
+    key_words: arr[int, 8],
+    cv_stack: arr[arr[int, 8], 54],
+    cv_stack_len: int,
+    flags: int,
+};
+
+typ[exp] XofReader: rec = {
+    input_cv: arr[int, 8],
+    block_words: arr[int, 16],
+    counter: int,
+    block_len: int,
+    flags: int,
+    pos: int,
+    cached_block: arr[u8, 64],
+    cached_counter: int,
+};
+
+fun b3_chunk_new(key_words: arr[int, 8], chunk_counter: int, flags: int): Blake3ChunkState = {
+    return {
+        cv = key_words,
+        chunk_counter = chunk_counter,
+        block = zero_buf64(),
+        block_len = 0,
+        blocks_compressed = 0,
+        flags = flags,
+    };
+};
+
+fun b3_chunk_len(cs[bor]: Blake3ChunkState): int = {
+    return (64 * cs.blocks_compressed) + cs.block_len;
+};
+
+fun b3_chunk_start_flag(blocks_compressed: int): int = {
+    if (blocks_compressed == 0) { return B3_CHUNK_START; };
+    return 0;
+};
+
+fun b3_chunk_xof_node(cs[bor]: Blake3ChunkState): XofReader = {
+    var bw: arr[int, 16] = b3_words_from_block([bor]cs.block);
+    var fl: int = .bit_or(.bit_or(cs.flags, b3_chunk_start_flag(cs.blocks_compressed)), B3_CHUNK_END);
+    return {
+        input_cv = cs.cv,
+        block_words = bw,
+        counter = cs.chunk_counter,
+        block_len = cs.block_len,
+        flags = fl,
+        pos = 0,
+        cached_block = zero_buf64(),
+        cached_counter = 0 - 1,
+    };
+};
+
+fun b3_node_cv(node[bor]: XofReader): arr[int, 8] = {
+    return b3_first8(b3_compress(node.input_cv, node.block_words, node.counter, node.block_len, node.flags));
+};
+
+fun b3_oneshot_root(key_words: arr[int, 8], flags: int, data[bor]: vec[u8]): XofReader = {
+    var n: int = .len(data);
+    var[mut] cs: Blake3ChunkState = b3_chunk_new(key_words, 0, flags);
+    var[mut] stack: arr[arr[int, 8], 54] = zero_cv_stack();
+    var[mut] stack_len: int = 0;
+    var[mut] off: int = 0;
+    while (off < n) {
+        if (b3_chunk_len([bor]cs) == BLAKE3_CHUNK_LEN) {
+            var node: XofReader = b3_chunk_xof_node([bor]cs);
+            var[mut] new_cv: arr[int, 8] = b3_node_cv([bor]node);
+            var total_chunks: int = cs.chunk_counter + 1;
+            var[mut] tc: int = total_chunks;
+            while (.bit_and(tc, 1) == 0) {
+                stack_len = stack_len - 1;
+                new_cv = b3_parent_cv(stack[stack_len], new_cv, key_words, flags);
+                tc = .ushr(tc, 1);
+            };
+            stack[stack_len] = new_cv;
+            stack_len = stack_len + 1;
+            cs = b3_chunk_new(key_words, total_chunks, flags);
+        };
+        if (cs.block_len == 64) {
+            var bw: arr[int, 16] = b3_words_from_block([bor]cs.block);
+            var fl: int = .bit_or(cs.flags, b3_chunk_start_flag(cs.blocks_compressed));
+            cs.cv = b3_first8(b3_compress(cs.cv, bw, cs.chunk_counter, 64, fl));
+            cs.blocks_compressed = cs.blocks_compressed + 1;
+            cs.block = zero_buf64();
+            cs.block_len = 0;
+        };
+        var space: int = 64 - cs.block_len;
+        var rem: int = n - off;
+        var[mut] take: int = space;
+        if (rem < take) { take = rem; };
+        var[mut] k: int = 0;
+        while (k < take) {
+            cs.block[cs.block_len] = data[off];
+            cs.block_len = cs.block_len + 1;
+            off = off + 1;
+            k = k + 1;
+        };
+    };
+    var[mut] out_node: XofReader = b3_chunk_xof_node([bor]cs);
+    var[mut] idx: int = stack_len;
+    while (idx > 0) {
+        idx = idx - 1;
+        var rcv: arr[int, 8] = b3_node_cv([bor]out_node);
+        var pbw: arr[int, 16] = b3_parent_block_words(stack[idx], rcv);
+        out_node = {
+            input_cv = key_words,
+            block_words = pbw,
+            counter = 0,
+            block_len = 64,
+            flags = .bit_or(B3_PARENT, flags),
+            pos = 0,
+            cached_block = zero_buf64(),
+            cached_counter = 0 - 1,
+        };
+    };
+    return out_node;
+};
+
+fun b3_root_digest32(node[bor]: XofReader): Digest32 = {
+    var w: arr[int, 16] = b3_compress(
+        node.input_cv,
+        node.block_words,
+        0,
+        node.block_len,
+        .bit_or(node.flags, B3_ROOT),
+    );
+    return b3_words8_to_digest32(b3_first8(w));
+};
+
+// Constructors for standard, keyed, and key-derivation modes.
+fun[exp] blake3_new(): Blake3 = {
+    var iv: arr[int, 8] = b3_iv();
+    return {
+        chunk_state = b3_chunk_new(iv, 0, 0),
+        key_words = iv,
+        cv_stack = zero_cv_stack(),
+        cv_stack_len = 0,
+        flags = 0,
+    };
+};
+
+fun[exp] blake3_new_keyed(key[bor]: arr[u8, 32]): Blake3 = {
+    var kw: arr[int, 8] = b3_words_from_key(key);
+    return {
+        chunk_state = b3_chunk_new(kw, 0, B3_KEYED_HASH),
+        key_words = kw,
+        cv_stack = zero_cv_stack(),
+        cv_stack_len = 0,
+        flags = B3_KEYED_HASH,
+    };
+};
+
+fun[exp] blake3_new_derive_key(context: str): Blake3 = {
+    var raw: vec[u8] = .str_bytes(context);
+    var ctx_node: XofReader = b3_oneshot_root(b3_iv(), B3_DERIVE_KEY_CONTEXT, [bor]raw);
+    var ctx_dig: Digest32 = b3_root_digest32([bor]ctx_node);
+    var kw: arr[int, 8] = b3_words_from_key([bor]ctx_dig.bytes);
+    return {
+        chunk_state = b3_chunk_new(kw, 0, B3_DERIVE_KEY_MATERIAL),
+        key_words = kw,
+        cv_stack = zero_cv_stack(),
+        cv_stack_len = 0,
+        flags = B3_DERIVE_KEY_MATERIAL,
+    };
+};
+
+// Streaming update, finalize, reset, and clone routines.
+pro[exp] blake3_update_slice(h[mut, bor]: Blake3, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    while (off < end) {
+        if (b3_chunk_len([bor]h.chunk_state) == BLAKE3_CHUNK_LEN) {
+            var node: XofReader = b3_chunk_xof_node([bor]h.chunk_state);
+            var[mut] new_cv: arr[int, 8] = b3_node_cv([bor]node);
+            var total_chunks: int = h.chunk_state.chunk_counter + 1;
+            var[mut] tc: int = total_chunks;
+            var kw: arr[int, 8] = h.key_words;
+            var fl: int = h.flags;
+            while (.bit_and(tc, 1) == 0) {
+                h.cv_stack_len = h.cv_stack_len - 1;
+                var left_cv: arr[int, 8] = h.cv_stack[h.cv_stack_len];
+                new_cv = b3_parent_cv(left_cv, new_cv, kw, fl);
+                tc = .ushr(tc, 1);
+            };
+            h.cv_stack[h.cv_stack_len] = new_cv;
+            h.cv_stack_len = h.cv_stack_len + 1;
+            h.chunk_state = b3_chunk_new(kw, total_chunks, fl);
+        };
+        if (h.chunk_state.block_len == 64) {
+            var bw: arr[int, 16] = b3_words_from_block([bor]h.chunk_state.block);
+            var fl: int = .bit_or(h.chunk_state.flags, b3_chunk_start_flag(h.chunk_state.blocks_compressed));
+            var cur_cv: arr[int, 8] = h.chunk_state.cv;
+            var ctr: int = h.chunk_state.chunk_counter;
+            h.chunk_state.cv = b3_first8(b3_compress(cur_cv, bw, ctr, 64, fl));
+            h.chunk_state.blocks_compressed = h.chunk_state.blocks_compressed + 1;
+            h.chunk_state.block = zero_buf64();
+            h.chunk_state.block_len = 0;
+        };
+        var space: int = 64 - h.chunk_state.block_len;
+        var rem: int = end - off;
+        var[mut] take: int = space;
+        if (rem < take) { take = rem; };
+        var[mut] k: int = 0;
+        while (k < take) {
+            h.chunk_state.block[h.chunk_state.block_len] = data[off];
+            h.chunk_state.block_len = h.chunk_state.block_len + 1;
+            off = off + 1;
+            k = k + 1;
+        };
+    };
+    return;
+};
+
+pro[exp] blake3_update(h[mut, bor]: Blake3, data[bor]: vec[u8]): non = {
+    blake3_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] blake3_update_str(h[mut, bor]: Blake3, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    blake3_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] blake3_finalize_xof(h[bor]: Blake3): XofReader = {
+    var[mut] out_node: XofReader = b3_chunk_xof_node([bor]h.chunk_state);
+    var[mut] idx: int = h.cv_stack_len;
+    while (idx > 0) {
+        idx = idx - 1;
+        var rcv: arr[int, 8] = b3_node_cv([bor]out_node);
+        var pbw: arr[int, 16] = b3_parent_block_words(h.cv_stack[idx], rcv);
+        out_node = {
+            input_cv = h.key_words,
+            block_words = pbw,
+            counter = 0,
+            block_len = 64,
+            flags = .bit_or(B3_PARENT, h.flags),
+            pos = 0,
+            cached_block = zero_buf64(),
+            cached_counter = 0 - 1,
+        };
+    };
+    return out_node;
+};
+
+fun[exp] blake3_finalize(h[bor]: Blake3): Digest32 = {
+    var root: XofReader = blake3_finalize_xof(h);
+    return b3_root_digest32([bor]root);
+};
+
+pro[exp] blake3_reset(h[mut, bor]: Blake3): non = {
+    h.chunk_state = b3_chunk_new(h.key_words, 0, h.flags);
+    h.cv_stack = zero_cv_stack();
+    h.cv_stack_len = 0;
+    return;
+};
+
+fun[exp] blake3_clone(h[bor]: Blake3): Blake3 = {
+    return {
+        chunk_state = h.chunk_state,
+        key_words = h.key_words,
+        cv_stack = h.cv_stack,
+        cv_stack_len = h.cv_stack_len,
+        flags = h.flags,
+    };
+};
+
+// Seekable XOF reader operations.
+pro[exp] xof_seek(r[mut, bor]: XofReader, position: int): non = {
+    if (position < 0) {
+        r.pos = 0;
+        return;
+    };
+    r.pos = position;
+    return;
+};
+
+pro[exp] xof_fill(r[mut, bor]: XofReader, out[mut, bor]: vec[u8], count: int): non = {
+    if (count <= 0) { return; };
+    out.reserve(.len(out) + count);
+    var[mut] rem: int = count;
+    while (rem > 0) {
+        var blk_ctr: int = .ushr(r.pos, 6);
+        var blk_off: int = .bit_and(r.pos, 63);
+        if (r.cached_counter != blk_ctr) {
+            var w: arr[int, 16] = b3_compress(
+                r.input_cv,
+                r.block_words,
+                blk_ctr,
+                r.block_len,
+                .bit_or(r.flags, B3_ROOT),
+            );
+            r.cached_block = b3_words16_to_bytes(w);
+            r.cached_counter = blk_ctr;
+        };
+        var avail: int = 64 - blk_off;
+        var[mut] take: int = avail;
+        if (rem < take) { take = rem; };
+        var[mut] i: int = 0;
+        while (i < take) {
+            out.push(r.cached_block[blk_off + i]);
+            i = i + 1;
+        };
+        r.pos = r.pos + take;
+        rem = rem - take;
+    };
+    return;
+};
+
+pro[exp] xof_read(r[mut, bor]: XofReader, count: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    xof_fill(r, [mut, bor]out, count);
+    return out;
+};
+
+// Hasher protocol conformance.
+fun[exp] (Blake3)output_size(): int = { return 32; };
+fun[exp] (Blake3)block_size(): int = { return 64; };
+fun[exp] (Blake3)finalize_vec(): vec[u8] = { return blake3_finalize([bor]self).to_vec(); };
+fun[exp] (Blake3)finalize_hex(): str = { return blake3_finalize([bor]self).to_hex(); };
+
+// One-shot convenience APIs.
+fun[exp] blake3(data[bor]: vec[u8]): Digest32 = {
+    var root: XofReader = b3_oneshot_root(b3_iv(), 0, data);
+    return b3_root_digest32([bor]root);
+};
+
+fun[exp] blake3_str(text: str): Digest32 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return blake3([bor]raw);
+};
+
+fun[exp] blake3_hex(text: str): str = {
+    return blake3_str(text).to_hex();
+};
+
+fun[exp] blake3_bytes_hex(data[bor]: vec[u8]): str = {
+    return blake3(data).to_hex();
+};
+
+fun[exp] blake3_keyed(key[bor]: arr[u8, 32], data[bor]: vec[u8]): Digest32 = {
+    var root: XofReader = b3_oneshot_root(b3_words_from_key(key), B3_KEYED_HASH, data);
+    return b3_root_digest32([bor]root);
+};
+
+fun[exp] blake3_derive_key(context: str, material[bor]: vec[u8]): Digest32 = {
+    var raw_ctx: vec[u8] = .str_bytes(context);
+    var ctx_node: XofReader = b3_oneshot_root(b3_iv(), B3_DERIVE_KEY_CONTEXT, [bor]raw_ctx);
+    var ctx_dig: Digest32 = b3_root_digest32([bor]ctx_node);
+    var kw: arr[int, 8] = b3_words_from_key([bor]ctx_dig.bytes);
+    var mat_node: XofReader = b3_oneshot_root(kw, B3_DERIVE_KEY_MATERIAL, material);
+    return b3_root_digest32([bor]mat_node);
+};
