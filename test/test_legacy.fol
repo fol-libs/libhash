@@ -1,0 +1,92 @@
+// FIPS 180-4 SHA-1, Git blob, and RFC 1321 MD5 test vectors.
+
+pro[] test_sha1_vectors(): int = {
+    var[mut] bad: int = 0;
+    var m56: str = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+
+    bad = bad + expect_true("sha1 empty",
+        libhash::sha1_hex("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    bad = bad + expect_true("sha1 abc",
+        libhash::sha1_hex("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d");
+    bad = bad + expect_true("sha1 56-byte boundary",
+        libhash::sha1_hex(m56) == "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+
+    // Git blob "blob 14\0Hello, world!\n" streamed across header + NUL + body.
+    var[mut] hg: libhash::Sha1 = libhash::sha1_new();
+    var nul: vec[u8] = { 0 };
+    libhash::sha1_update_str([mut, bor]hg, "blob 14");
+    libhash::sha1_update([mut, bor]hg, [bor]nul);
+    libhash::sha1_update_str([mut, bor]hg, "Hello, world!\n");
+    bad = bad + expect_true("sha1 git blob object",
+        hg.finalize_hex() == "af5626b4a114abcb82d63db7c8082c3c4756e51b"
+        and hg.output_size() == 20
+        and hg.block_size() == 64);
+
+    // Non-destructive finalize, clone, reset, and million-'a'.
+    var[mut] h1: libhash::Sha1 = libhash::sha1_new();
+    libhash::sha1_update_str([mut, bor]h1, "ab");
+    var[mut] h1c: libhash::Sha1 = libhash::sha1_clone([bor]h1);
+    libhash::sha1_update_str([mut, bor]h1, "c");
+    bad = bad + expect_true("sha1 clone & finalize",
+        h1.finalize_hex() == "a9993e364706816aba3e25717850c26c9cd0d89d"
+        and h1c.finalize_hex() == libhash::sha1_hex("ab"));
+
+    libhash::sha1_reset([mut, bor]h1);
+    var chunk_a: vec[u8] = make_repeat_byte(97, 1000);
+    var[mut] ci: int = 0;
+    while (ci < 1000) {
+        libhash::sha1_update([mut, bor]h1, [bor]chunk_a);
+        ci = ci + 1;
+    };
+    bad = bad + expect_true("sha1 million-'a'",
+        h1.finalize_hex() == "34aa973cd4c4daa4f61eeb2bdbad27316534016f");
+
+    return bad;
+};
+
+pro[] test_md5_vectors(): int = {
+    var[mut] bad: int = 0;
+
+    // RFC 1321 Section A.5 official test suite.
+    bad = bad + expect_true("md5 empty",
+        libhash::md5_hex("") == "d41d8cd98f00b204e9800998ecf8427e");
+    bad = bad + expect_true("md5 a",
+        libhash::md5_hex("a") == "0cc175b9c0f1b6a831c399e269772661");
+    bad = bad + expect_true("md5 abc",
+        libhash::md5_hex("abc") == "900150983cd24fb0d6963f7d28e17f72");
+    bad = bad + expect_true("md5 message digest",
+        libhash::md5_hex("message digest") == "f96b697d7cb7938d525a2f31aaf161d0");
+    bad = bad + expect_true("md5 a-z",
+        libhash::md5_hex("abcdefghijklmnopqrstuvwxyz") == "c3fcd3d76192e4007dfb496cca67e13b");
+    bad = bad + expect_true("md5 alnum",
+        libhash::md5_hex("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") == "d174ab98d277d9f5a5611c2c9f419d9f");
+    bad = bad + expect_true("md5 80 digits",
+        libhash::md5_hex("12345678901234567890123456789012345678901234567890123456789012345678901234567890") == "57edf4a22be3c955ac49da2e2107b67a");
+    bad = bad + expect_true("md5 quick brown fox",
+        libhash::md5_hex("The quick brown fox jumps over the lazy dog") == "9e107d9d372bb6826bd81d3542a419d6");
+
+    // Streaming lifecycle: update_slice, clone, reset.
+    var[mut] hm: libhash::Md5 = libhash::md5_new();
+    var fox_bytes: vec[u8] = .str_bytes("The quick brown fox jumps over the lazy dog");
+    libhash::md5_update_slice([mut, bor]hm, [bor]fox_bytes, 0, 19);
+    var[mut] hmc: libhash::Md5 = libhash::md5_clone([bor]hm);
+    libhash::md5_update_slice([mut, bor]hm, [bor]fox_bytes, 19, 24);
+    bad = bad + expect_true("md5 streaming slice & clone",
+        hm.finalize_hex() == "9e107d9d372bb6826bd81d3542a419d6"
+        and hmc.finalize_hex() == libhash::md5_hex("The quick brown fox")
+        and hm.output_size() == 16
+        and hm.block_size() == 64);
+
+    libhash::md5_reset([mut, bor]hm);
+    bad = bad + expect_true("md5 reset matches empty",
+        hm.finalize_hex() == "d41d8cd98f00b204e9800998ecf8427e");
+
+    return bad;
+};
+
+pro[] run_legacy_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_sha1_vectors();
+    bad = bad + test_md5_vectors();
+    return bad;
+};

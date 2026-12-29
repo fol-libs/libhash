@@ -1,0 +1,153 @@
+// NIST FIPS 180-4 / CAVP test vectors and streaming lifecycle checks for SHA-2.
+
+fun make_repeat_byte(b: u8, n: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        out.push(b);
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[] test_sha256_and_sha224(): int = {
+    var[mut] bad: int = 0;
+    var m56: str = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    var m112: str = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+
+    // SHA-224 NIST FIPS 180-4 vectors.
+    bad = bad + expect_true("sha224 empty",
+        libhash::sha224_hex("") == "d14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f");
+    bad = bad + expect_true("sha224 abc",
+        libhash::sha224_hex("abc") == "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7");
+    bad = bad + expect_true("sha224 56-byte boundary",
+        libhash::sha224_hex(m56) == "75388b16512776cc5dba5da1fd890150b0c6455cb4f58b1952522525");
+    bad = bad + expect_true("sha224 112-byte boundary",
+        libhash::sha224_hex(m112) == "c97ca9a559850ce97a04a96def6d99a9e0e0e2ab14e6b8df265fc0b3");
+
+    // SHA-256 NIST FIPS 180-4 vectors and std::hash parity.
+    bad = bad + expect_true("sha256 empty",
+        libhash::sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    bad = bad + expect_true("sha256 abc",
+        libhash::sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    bad = bad + expect_true("sha256 56-byte boundary",
+        libhash::sha256_hex(m56) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    bad = bad + expect_true("sha256 112-byte boundary",
+        libhash::sha256_hex(m112) == "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1");
+    bad = bad + expect_true("sha256 parity vs std::hash",
+        libhash::sha256_hex("") == std::hash::sha256_hex("")
+        and libhash::sha256_hex("abc") == std::hash::sha256_hex("abc")
+        and libhash::sha256_hex(m56) == std::hash::sha256_hex(m56));
+
+    // Streaming lifecycle: non-destructive finalize, clone, reset, update_slice.
+    var[mut] h: libhash::Sha256 = libhash::sha256_new();
+    libhash::sha256_update_str([mut, bor]h, "ab");
+    var mid: libhash::Digest32 = libhash::sha256_finalize([bor]h);
+    var[mut] h2: libhash::Sha256 = libhash::sha256_clone([bor]h);
+    libhash::sha256_update_str([mut, bor]h, "c");
+    libhash::sha256_update_str([mut, bor]h2, "d");
+    bad = bad + expect_true("sha256 non-destructive finalize & clone",
+        mid.to_hex() == libhash::sha256_hex("ab")
+        and h.finalize_hex() == libhash::sha256_hex("abc")
+        and h2.finalize_hex() == libhash::sha256_hex("abd"));
+
+    libhash::sha256_reset([mut, bor]h);
+    var raw_m56: vec[u8] = .str_bytes(m56);
+    libhash::sha256_update_slice([mut, bor]h, [bor]raw_m56, 0, 17);
+    libhash::sha256_update_slice([mut, bor]h, [bor]raw_m56, 17, 39);
+    bad = bad + expect_true("sha256 reset + update_slice",
+        h.finalize_hex() == libhash::sha256_hex(m56)
+        and h.output_size() == 32
+        and h.block_size() == 64);
+
+    // 1,000,000 x 'a' streamed in 1000-byte chunks.
+    var chunk_a: vec[u8] = make_repeat_byte(97, 1000);
+    var[mut] hm: libhash::Sha256 = libhash::sha256_new();
+    var[mut] hm224: libhash::Sha224 = libhash::sha224_new();
+    var[mut] ci: int = 0;
+    while (ci < 1000) {
+        libhash::sha256_update([mut, bor]hm, [bor]chunk_a);
+        libhash::sha224_update([mut, bor]hm224, [bor]chunk_a);
+        ci = ci + 1;
+    };
+    bad = bad + expect_true("sha256 million-'a'",
+        hm.finalize_hex() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    bad = bad + expect_true("sha224 million-'a'",
+        hm224.finalize_hex() == "20794655980c91d8bbb4c1ea97618a4bf03f42581948b2ee4ee7ad67");
+
+    return bad;
+};
+
+pro[] test_sha384_sha512_and_512_256(): int = {
+    var[mut] bad: int = 0;
+    var m56: str = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    var m112: str = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+
+    // SHA-384 NIST FIPS 180-4 vectors.
+    bad = bad + expect_true("sha384 empty",
+        libhash::sha384_hex("") == "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b");
+    bad = bad + expect_true("sha384 abc",
+        libhash::sha384_hex("abc") == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
+    bad = bad + expect_true("sha384 112-byte boundary",
+        libhash::sha384_hex(m112) == "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039");
+
+    // SHA-512 NIST FIPS 180-4 vectors.
+    bad = bad + expect_true("sha512 empty",
+        libhash::sha512_hex("") == "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e");
+    bad = bad + expect_true("sha512 abc",
+        libhash::sha512_hex("abc") == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    bad = bad + expect_true("sha512 112-byte boundary",
+        libhash::sha512_hex(m112) == "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909");
+
+    // SHA-512/256 NIST FIPS 180-4 vectors.
+    bad = bad + expect_true("sha512-256 empty",
+        libhash::sha512_256_hex("") == "c672b8d1ef56ed28ab87c3622c5114069bdd3ad7b8f9737498d0c01ecef0967a");
+    bad = bad + expect_true("sha512-256 abc",
+        libhash::sha512_256_hex("abc") == "53048e2681941ef99b2e29b76b4c7dabe4c2d0c634fc6d46e0e2f13107e7af23");
+    bad = bad + expect_true("sha512-256 112-byte boundary",
+        libhash::sha512_256_hex(m112) == "3928e184fb8690f840da3988121d31be65cb9d3ef83ee6146feac861e19b563a");
+
+    // Streaming SHA-512 lifecycle and million-'a' test.
+    var[mut] h5: libhash::Sha512 = libhash::sha512_new();
+    var raw_m112: vec[u8] = .str_bytes(m112);
+    libhash::sha512_update_slice([mut, bor]h5, [bor]raw_m112, 0, 50);
+    var[mut] h5_clone: libhash::Sha512 = libhash::sha512_clone([bor]h5);
+    libhash::sha512_update_slice([mut, bor]h5, [bor]raw_m112, 50, 62);
+    libhash::sha512_update_str([mut, bor]h5_clone, "X");
+    bad = bad + expect_true("sha512 streaming slice & clone",
+        h5.finalize_hex() == libhash::sha512_hex(m112)
+        and h5.finalize_hex() != h5_clone.finalize_hex());
+
+    libhash::sha512_reset([mut, bor]h5);
+    var chunk_a: vec[u8] = make_repeat_byte(97, 1000);
+    var[mut] h384: libhash::Sha384 = libhash::sha384_new();
+    var[mut] h256t: libhash::Sha512_256 = libhash::sha512_256_new();
+    var[mut] ci: int = 0;
+    while (ci < 1000) {
+        libhash::sha512_update([mut, bor]h5, [bor]chunk_a);
+        libhash::sha384_update([mut, bor]h384, [bor]chunk_a);
+        libhash::sha512_256_update([mut, bor]h256t, [bor]chunk_a);
+        ci = ci + 1;
+    };
+    bad = bad + expect_true("sha512 million-'a'",
+        h5.finalize_hex() == "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b");
+    bad = bad + expect_true("sha384 million-'a'",
+        h384.finalize_hex() == "9d0e1809716474cb086e834e310a4a1ced149e9c00f248527972cec5704c2a5b07b8b3dc38ecc4ebae97ddd87f3d8985");
+    bad = bad + expect_true("sha512-256 million-'a'",
+        h256t.finalize_hex() == "9a59a052930187a97038cae692f30708aa6491923ef5194394dc68d56c74fb21");
+
+    // 56-byte message cross-check on SHA-384 and SHA-512/256.
+    bad = bad + expect_true("sha384/sha512-256 56-byte message",
+        libhash::sha384_hex(m56) == "3391fdddfc8dc7393707a65b1b4709397cf8b1d162af05abfe8f450de5f36bc6b0455a8520bc4e6f5fe95b1fe3c8452b"
+        and libhash::sha512_256_hex(m56) == "bde8e1f9f19bb9fd3406c90ec6bc47bd36d8ada9f11880dbc8a22a7078b6a461");
+
+    return bad;
+};
+
+pro[] run_sha2_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_sha256_and_sha224();
+    bad = bad + test_sha384_sha512_and_512_256();
+    return bad;
+};

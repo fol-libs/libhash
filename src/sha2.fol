@@ -1,0 +1,935 @@
+// SHA-2 cryptographic hash family: SHA-224, SHA-256, SHA-384, SHA-512, and SHA-512/256.
+
+fun zero_buf64(): arr[u8, 64] = {
+    return {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+};
+
+fun zero_buf128(): arr[u8, 128] = {
+    return {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+};
+
+// Shared 64-round compression for SHA-224 and SHA-256.
+fun sha256_compress_words(st: arr[int, 8], w_in: arr[int, 16]): arr[int, 8] = {
+    var k: arr[int, 64] = tables::sha256_k();
+    var[mut] w: arr[int, 64] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 16) {
+        w[i] = w_in[i];
+        i = i + 1;
+    };
+    while (i < 64) {
+        var wm15: int = w[i - 15];
+        var wm2: int = w[i - 2];
+        var s0: int = .bit_xor(.bit_xor(bits::rotr32(wm15, 7), bits::rotr32(wm15, 18)), .ushr(wm15, 3));
+        var s1: int = .bit_xor(.bit_xor(bits::rotr32(wm2, 17), bits::rotr32(wm2, 19)), .ushr(wm2, 10));
+        w[i] = bits::add32(bits::add32(w[i - 16], s0), bits::add32(w[i - 7], s1));
+        i = i + 1;
+    };
+    var[mut] a: int = st[0];
+    var[mut] b: int = st[1];
+    var[mut] c: int = st[2];
+    var[mut] d: int = st[3];
+    var[mut] e: int = st[4];
+    var[mut] f: int = st[5];
+    var[mut] g: int = st[6];
+    var[mut] h: int = st[7];
+    var[mut] r: int = 0;
+    while (r < 64) {
+        var s1: int = .bit_xor(.bit_xor(bits::rotr32(e, 6), bits::rotr32(e, 11)), bits::rotr32(e, 25));
+        var ch: int = .bit_xor(.bit_and(e, f), .bit_and(bits::not32(e), g));
+        var t1: int = bits::add32(bits::add32(bits::add32(h, s1), ch), bits::add32(k[r], w[r]));
+        var s0: int = .bit_xor(.bit_xor(bits::rotr32(a, 2), bits::rotr32(a, 13)), bits::rotr32(a, 22));
+        var maj: int = .bit_xor(.bit_xor(.bit_and(a, b), .bit_and(a, c)), .bit_and(b, c));
+        var t2: int = bits::add32(s0, maj);
+        h = g;
+        g = f;
+        f = e;
+        e = bits::add32(d, t1);
+        d = c;
+        c = b;
+        b = a;
+        a = bits::add32(t1, t2);
+        r = r + 1;
+    };
+    return {
+        bits::add32(st[0], a), bits::add32(st[1], b), bits::add32(st[2], c), bits::add32(st[3], d),
+        bits::add32(st[4], e), bits::add32(st[5], f), bits::add32(st[6], g), bits::add32(st[7], h),
+    };
+};
+
+fun sha256_compress_block(st: arr[int, 8], block[bor]: arr[u8, 64]): arr[int, 8] = {
+    var[mut] w: arr[int, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 16) {
+        var o: int = i * 4;
+        w[i] = bits::read_be32_bytes(block[o], block[o + 1], block[o + 2], block[o + 3]);
+        i = i + 1;
+    };
+    return sha256_compress_words(st, w);
+};
+
+fun sha256_compress_vec(st: arr[int, 8], data[bor]: vec[u8], off: int): arr[int, 8] = {
+    var[mut] w: arr[int, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 16) {
+        w[i] = bits::read_be32(data, off + (i * 4));
+        i = i + 1;
+    };
+    return sha256_compress_words(st, w);
+};
+
+fun sha256_finalize_words(st_in: arr[int, 8], buf_in: arr[u8, 64], buf_len: int, total_len: int): arr[int, 8] = {
+    var[mut] st: arr[int, 8] = st_in;
+    var[mut] buf: arr[u8, 64] = buf_in;
+    var[mut] pos: int = buf_len;
+    buf[pos] = 0x80;
+    pos = pos + 1;
+    if (pos > 56) {
+        while (pos < 64) {
+            buf[pos] = 0;
+            pos = pos + 1;
+        };
+        st = sha256_compress_block(st, [bor]buf);
+        pos = 0;
+    };
+    while (pos < 56) {
+        buf[pos] = 0;
+        pos = pos + 1;
+    };
+    var bit_hi: int = bits::mask32(.ushr(total_len, 29));
+    var bit_lo: int = bits::mask32(.shl(total_len, 3));
+    buf[56] = bits::to_u8(.ushr(bit_hi, 24));
+    buf[57] = bits::to_u8(.ushr(bit_hi, 16));
+    buf[58] = bits::to_u8(.ushr(bit_hi, 8));
+    buf[59] = bits::to_u8(bit_hi);
+    buf[60] = bits::to_u8(.ushr(bit_lo, 24));
+    buf[61] = bits::to_u8(.ushr(bit_lo, 16));
+    buf[62] = bits::to_u8(.ushr(bit_lo, 8));
+    buf[63] = bits::to_u8(bit_lo);
+    return sha256_compress_block(st, [bor]buf);
+};
+
+fun words_to_digest32(st: arr[int, 8]): Digest32 = {
+    var[mut] out: arr[u8, 32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var w: int = st[i];
+        var o: int = i * 4;
+        out[o] = bits::to_u8(.ushr(w, 24));
+        out[o + 1] = bits::to_u8(.ushr(w, 16));
+        out[o + 2] = bits::to_u8(.ushr(w, 8));
+        out[o + 3] = bits::to_u8(w);
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun words_to_digest28(st: arr[int, 8]): Digest28 = {
+    var[mut] out: arr[u8, 28] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 7) {
+        var w: int = st[i];
+        var o: int = i * 4;
+        out[o] = bits::to_u8(.ushr(w, 24));
+        out[o + 1] = bits::to_u8(.ushr(w, 16));
+        out[o + 2] = bits::to_u8(.ushr(w, 8));
+        out[o + 3] = bits::to_u8(w);
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun sha256_iv(): arr[int, 8] = {
+    return {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    };
+};
+
+fun sha224_iv(): arr[int, 8] = {
+    return {
+        0xc1059ed8, 0x367cd507, 0x3070dd17, 0xf70e5939,
+        0xffc00b31, 0x68581511, 0x64f98fa7, 0xbefa4fa4,
+    };
+};
+
+// SHA-256 streaming hasher and one-shot routines.
+typ[exp] Sha256()(Hasher): rec = {
+    state: arr[int, 8],
+    buf: arr[u8, 64],
+    buf_len: int,
+    total_len: int,
+};
+
+fun[exp] sha256_new(): Sha256 = {
+    return { state = sha256_iv(), buf = zero_buf64(), buf_len = 0, total_len = 0 };
+};
+
+pro[exp] sha256_update_slice(h[mut, bor]: Sha256, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    h.total_len = .wrapping_add(h.total_len, count);
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 64) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 64) {
+            var st_cur: arr[int, 8] = h.state;
+            h.state = sha256_compress_block(st_cur, [bor]h.buf);
+            h.buf_len = 0;
+        };
+    };
+    while (off + 64 <= end) {
+        h.state = sha256_compress_vec(h.state, data, off);
+        off = off + 64;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha256_update(h[mut, bor]: Sha256, data[bor]: vec[u8]): non = {
+    sha256_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha256_update_str(h[mut, bor]: Sha256, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha256_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha256_finalize(h[bor]: Sha256): Digest32 = {
+    var words: arr[int, 8] = sha256_finalize_words(h.state, h.buf, h.buf_len, h.total_len);
+    return words_to_digest32(words);
+};
+
+pro[exp] sha256_reset(h[mut, bor]: Sha256): non = {
+    h.state = sha256_iv();
+    h.buf = zero_buf64();
+    h.buf_len = 0;
+    h.total_len = 0;
+    return;
+};
+
+fun[exp] sha256_clone(h[bor]: Sha256): Sha256 = {
+    return { state = h.state, buf = h.buf, buf_len = h.buf_len, total_len = h.total_len };
+};
+
+fun[exp] (Sha256)output_size(): int = { return 32; };
+fun[exp] (Sha256)block_size(): int = { return 64; };
+fun[exp] (Sha256)finalize_vec(): vec[u8] = { return sha256_finalize([bor]self).to_vec(); };
+fun[exp] (Sha256)finalize_hex(): str = { return sha256_finalize([bor]self).to_hex(); };
+
+fun sha256_oneshot_words(iv: arr[int, 8], data[bor]: vec[u8]): arr[int, 8] = {
+    var n: int = .len(data);
+    var[mut] st: arr[int, 8] = iv;
+    var[mut] off: int = 0;
+    while (off + 64 <= n) {
+        st = sha256_compress_vec(st, data, off);
+        off = off + 64;
+    };
+    var[mut] buf: arr[u8, 64] = zero_buf64();
+    var[mut] rem: int = 0;
+    while (off < n) {
+        buf[rem] = data[off];
+        rem = rem + 1;
+        off = off + 1;
+    };
+    return sha256_finalize_words(st, buf, rem, n);
+};
+
+fun[exp] sha256(data[bor]: vec[u8]): Digest32 = {
+    return words_to_digest32(sha256_oneshot_words(sha256_iv(), data));
+};
+
+fun[exp] sha256_str(text: str): Digest32 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha256([bor]raw);
+};
+
+fun[exp] sha256_hex(text: str): str = {
+    return sha256_str(text).to_hex();
+};
+
+fun[exp] sha256_bytes_hex(data[bor]: vec[u8]): str = {
+    return sha256(data).to_hex();
+};
+
+// SHA-224 streaming hasher and one-shot routines.
+typ[exp] Sha224()(Hasher): rec = {
+    state: arr[int, 8],
+    buf: arr[u8, 64],
+    buf_len: int,
+    total_len: int,
+};
+
+fun[exp] sha224_new(): Sha224 = {
+    return { state = sha224_iv(), buf = zero_buf64(), buf_len = 0, total_len = 0 };
+};
+
+pro[exp] sha224_update_slice(h[mut, bor]: Sha224, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    h.total_len = .wrapping_add(h.total_len, count);
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 64) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 64) {
+            var st_cur: arr[int, 8] = h.state;
+            h.state = sha256_compress_block(st_cur, [bor]h.buf);
+            h.buf_len = 0;
+        };
+    };
+    while (off + 64 <= end) {
+        h.state = sha256_compress_vec(h.state, data, off);
+        off = off + 64;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha224_update(h[mut, bor]: Sha224, data[bor]: vec[u8]): non = {
+    sha224_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha224_update_str(h[mut, bor]: Sha224, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha224_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha224_finalize(h[bor]: Sha224): Digest28 = {
+    var words: arr[int, 8] = sha256_finalize_words(h.state, h.buf, h.buf_len, h.total_len);
+    return words_to_digest28(words);
+};
+
+pro[exp] sha224_reset(h[mut, bor]: Sha224): non = {
+    h.state = sha224_iv();
+    h.buf = zero_buf64();
+    h.buf_len = 0;
+    h.total_len = 0;
+    return;
+};
+
+fun[exp] sha224_clone(h[bor]: Sha224): Sha224 = {
+    return { state = h.state, buf = h.buf, buf_len = h.buf_len, total_len = h.total_len };
+};
+
+fun[exp] (Sha224)output_size(): int = { return 28; };
+fun[exp] (Sha224)block_size(): int = { return 64; };
+fun[exp] (Sha224)finalize_vec(): vec[u8] = { return sha224_finalize([bor]self).to_vec(); };
+fun[exp] (Sha224)finalize_hex(): str = { return sha224_finalize([bor]self).to_hex(); };
+
+fun[exp] sha224(data[bor]: vec[u8]): Digest28 = {
+    return words_to_digest28(sha256_oneshot_words(sha224_iv(), data));
+};
+
+fun[exp] sha224_str(text: str): Digest28 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha224([bor]raw);
+};
+
+fun[exp] sha224_hex(text: str): str = {
+    return sha224_str(text).to_hex();
+};
+
+fun[exp] sha224_bytes_hex(data[bor]: vec[u8]): str = {
+    return sha224(data).to_hex();
+};
+
+// Shared 80-round compression for SHA-384, SHA-512, and SHA-512/256.
+fun sha512_compress_words(st: arr[int, 8], w_in: arr[int, 16]): arr[int, 8] = {
+    var k: arr[int, 80] = tables::sha512_k();
+    var[mut] w: arr[int, 80] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 16) {
+        w[i] = w_in[i];
+        i = i + 1;
+    };
+    while (i < 80) {
+        var wm15: int = w[i - 15];
+        var wm2: int = w[i - 2];
+        var s0: int = .bit_xor(.bit_xor(bits::rotr64(wm15, 1), bits::rotr64(wm15, 8)), .ushr(wm15, 7));
+        var s1: int = .bit_xor(.bit_xor(bits::rotr64(wm2, 19), bits::rotr64(wm2, 61)), .ushr(wm2, 6));
+        w[i] = .wrapping_add(.wrapping_add(w[i - 16], s0), .wrapping_add(w[i - 7], s1));
+        i = i + 1;
+    };
+    var[mut] a: int = st[0];
+    var[mut] b: int = st[1];
+    var[mut] c: int = st[2];
+    var[mut] d: int = st[3];
+    var[mut] e: int = st[4];
+    var[mut] f: int = st[5];
+    var[mut] g: int = st[6];
+    var[mut] h: int = st[7];
+    var[mut] r: int = 0;
+    while (r < 80) {
+        var s1: int = .bit_xor(.bit_xor(bits::rotr64(e, 14), bits::rotr64(e, 18)), bits::rotr64(e, 41));
+        var ch: int = .bit_xor(.bit_and(e, f), .bit_and(.bit_not(e), g));
+        var t1: int = .wrapping_add(.wrapping_add(.wrapping_add(h, s1), ch), .wrapping_add(k[r], w[r]));
+        var s0: int = .bit_xor(.bit_xor(bits::rotr64(a, 28), bits::rotr64(a, 34)), bits::rotr64(a, 39));
+        var maj: int = .bit_xor(.bit_xor(.bit_and(a, b), .bit_and(a, c)), .bit_and(b, c));
+        var t2: int = .wrapping_add(s0, maj);
+        h = g;
+        g = f;
+        f = e;
+        e = .wrapping_add(d, t1);
+        d = c;
+        c = b;
+        b = a;
+        a = .wrapping_add(t1, t2);
+        r = r + 1;
+    };
+    return {
+        .wrapping_add(st[0], a), .wrapping_add(st[1], b), .wrapping_add(st[2], c), .wrapping_add(st[3], d),
+        .wrapping_add(st[4], e), .wrapping_add(st[5], f), .wrapping_add(st[6], g), .wrapping_add(st[7], h),
+    };
+};
+
+fun sha512_compress_block(st: arr[int, 8], block[bor]: arr[u8, 128]): arr[int, 8] = {
+    var[mut] w: arr[int, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 16) {
+        var o: int = i * 8;
+        w[i] = bits::read_be64_bytes(
+            block[o], block[o + 1], block[o + 2], block[o + 3],
+            block[o + 4], block[o + 5], block[o + 6], block[o + 7],
+        );
+        i = i + 1;
+    };
+    return sha512_compress_words(st, w);
+};
+
+fun sha512_compress_vec(st: arr[int, 8], data[bor]: vec[u8], off: int): arr[int, 8] = {
+    var[mut] w: arr[int, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] i: int = 0;
+    while (i < 16) {
+        w[i] = bits::read_be64(data, off + (i * 8));
+        i = i + 1;
+    };
+    return sha512_compress_words(st, w);
+};
+
+fun sha512_finalize_words(
+    st_in: arr[int, 8],
+    buf_in: arr[u8, 128],
+    buf_len: int,
+    total_lo: int,
+    total_hi: int,
+): arr[int, 8] = {
+    var[mut] st: arr[int, 8] = st_in;
+    var[mut] buf: arr[u8, 128] = buf_in;
+    var[mut] pos: int = buf_len;
+    buf[pos] = 0x80;
+    pos = pos + 1;
+    if (pos > 112) {
+        while (pos < 128) {
+            buf[pos] = 0;
+            pos = pos + 1;
+        };
+        st = sha512_compress_block(st, [bor]buf);
+        pos = 0;
+    };
+    while (pos < 112) {
+        buf[pos] = 0;
+        pos = pos + 1;
+    };
+    var bits_lo: int = .shl(total_lo, 3);
+    var bits_hi: int = .bit_or(.shl(total_hi, 3), .ushr(total_lo, 61));
+    var[mut] s: int = 56;
+    var[mut] j: int = 0;
+    while (j < 8) {
+        buf[112 + j] = bits::to_u8(.ushr(bits_hi, s));
+        buf[120 + j] = bits::to_u8(.ushr(bits_lo, s));
+        s = s - 8;
+        j = j + 1;
+    };
+    return sha512_compress_block(st, [bor]buf);
+};
+
+fun sha512_oneshot_words(iv: arr[int, 8], data[bor]: vec[u8]): arr[int, 8] = {
+    var n: int = .len(data);
+    var[mut] st: arr[int, 8] = iv;
+    var[mut] off: int = 0;
+    while (off + 128 <= n) {
+        st = sha512_compress_vec(st, data, off);
+        off = off + 128;
+    };
+    var[mut] buf: arr[u8, 128] = zero_buf128();
+    var[mut] rem: int = 0;
+    while (off < n) {
+        buf[rem] = data[off];
+        rem = rem + 1;
+        off = off + 1;
+    };
+    return sha512_finalize_words(st, buf, rem, n, 0);
+};
+
+fun words64_to_digest64(st: arr[int, 8]): Digest64 = {
+    var[mut] out: arr[u8, 64] = zero_buf64();
+    var[mut] i: int = 0;
+    while (i < 8) {
+        var w: int = st[i];
+        var o: int = i * 8;
+        var[mut] s: int = 56;
+        var[mut] j: int = 0;
+        while (j < 8) {
+            out[o + j] = bits::to_u8(.ushr(w, s));
+            s = s - 8;
+            j = j + 1;
+        };
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun words64_to_digest48(st: arr[int, 8]): Digest48 = {
+    var[mut] out: arr[u8, 48] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 6) {
+        var w: int = st[i];
+        var o: int = i * 8;
+        var[mut] s: int = 56;
+        var[mut] j: int = 0;
+        while (j < 8) {
+            out[o + j] = bits::to_u8(.ushr(w, s));
+            s = s - 8;
+            j = j + 1;
+        };
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun words64_to_digest32(st: arr[int, 8]): Digest32 = {
+    var[mut] out: arr[u8, 32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    var[mut] i: int = 0;
+    while (i < 4) {
+        var w: int = st[i];
+        var o: int = i * 8;
+        var[mut] s: int = 56;
+        var[mut] j: int = 0;
+        while (j < 8) {
+            out[o + j] = bits::to_u8(.ushr(w, s));
+            s = s - 8;
+            j = j + 1;
+        };
+        i = i + 1;
+    };
+    return { bytes = out };
+};
+
+fun sha512_iv(): arr[int, 8] = {
+    return {
+        bits::u64_pair(0x6a09e667, 0xf3bcc908), bits::u64_pair(0xbb67ae85, 0x84caa73b),
+        bits::u64_pair(0x3c6ef372, 0xfe94f82b), bits::u64_pair(0xa54ff53a, 0x5f1d36f1),
+        bits::u64_pair(0x510e527f, 0xade682d1), bits::u64_pair(0x9b05688c, 0x2b3e6c1f),
+        bits::u64_pair(0x1f83d9ab, 0xfb41bd6b), bits::u64_pair(0x5be0cd19, 0x137e2179),
+    };
+};
+
+fun sha384_iv(): arr[int, 8] = {
+    return {
+        bits::u64_pair(0xcbbb9d5d, 0xc1059ed8), bits::u64_pair(0x629a292a, 0x367cd507),
+        bits::u64_pair(0x9159015a, 0x3070dd17), bits::u64_pair(0x152fecd8, 0xf70e5939),
+        bits::u64_pair(0x67332667, 0xffc00b31), bits::u64_pair(0x8eb44a87, 0x68581511),
+        bits::u64_pair(0xdb0c2e0d, 0x64f98fa7), bits::u64_pair(0x47b5481d, 0xbefa4fa4),
+    };
+};
+
+fun sha512_256_iv(): arr[int, 8] = {
+    return {
+        bits::u64_pair(0x22312194, 0xfc2bf72c), bits::u64_pair(0x9f555fa3, 0xc84c64c2),
+        bits::u64_pair(0x2393b86b, 0x6f53b151), bits::u64_pair(0x96387719, 0x5940eabd),
+        bits::u64_pair(0x96283ee2, 0xa88effe3), bits::u64_pair(0xbe5e1e25, 0x53863992),
+        bits::u64_pair(0x2b0199fc, 0x2c85b8aa), bits::u64_pair(0x0eb72ddc, 0x81c52ca2),
+    };
+};
+
+// SHA-512 streaming hasher and one-shot routines.
+typ[exp] Sha512()(Hasher): rec = {
+    state: arr[int, 8],
+    buf: arr[u8, 128],
+    buf_len: int,
+    total_lo: int,
+    total_hi: int,
+};
+
+fun[exp] sha512_new(): Sha512 = {
+    return { state = sha512_iv(), buf = zero_buf128(), buf_len = 0, total_lo = 0, total_hi = 0 };
+};
+
+pro[exp] sha512_update_slice(h[mut, bor]: Sha512, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    var next_lo: int = .wrapping_add(h.total_lo, count);
+    if (.ult(next_lo, h.total_lo)) {
+        h.total_hi = .wrapping_add(h.total_hi, 1);
+    };
+    h.total_lo = next_lo;
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 128) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 128) {
+            var st_cur: arr[int, 8] = h.state;
+            h.state = sha512_compress_block(st_cur, [bor]h.buf);
+            h.buf_len = 0;
+        };
+    };
+    while (off + 128 <= end) {
+        h.state = sha512_compress_vec(h.state, data, off);
+        off = off + 128;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha512_update(h[mut, bor]: Sha512, data[bor]: vec[u8]): non = {
+    sha512_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha512_update_str(h[mut, bor]: Sha512, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha512_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha512_finalize(h[bor]: Sha512): Digest64 = {
+    var words: arr[int, 8] = sha512_finalize_words(h.state, h.buf, h.buf_len, h.total_lo, h.total_hi);
+    return words64_to_digest64(words);
+};
+
+pro[exp] sha512_reset(h[mut, bor]: Sha512): non = {
+    h.state = sha512_iv();
+    h.buf = zero_buf128();
+    h.buf_len = 0;
+    h.total_lo = 0;
+    h.total_hi = 0;
+    return;
+};
+
+fun[exp] sha512_clone(h[bor]: Sha512): Sha512 = {
+    return {
+        state = h.state,
+        buf = h.buf,
+        buf_len = h.buf_len,
+        total_lo = h.total_lo,
+        total_hi = h.total_hi,
+    };
+};
+
+fun[exp] (Sha512)output_size(): int = { return 64; };
+fun[exp] (Sha512)block_size(): int = { return 128; };
+fun[exp] (Sha512)finalize_vec(): vec[u8] = { return sha512_finalize([bor]self).to_vec(); };
+fun[exp] (Sha512)finalize_hex(): str = { return sha512_finalize([bor]self).to_hex(); };
+
+fun[exp] sha512(data[bor]: vec[u8]): Digest64 = {
+    return words64_to_digest64(sha512_oneshot_words(sha512_iv(), data));
+};
+
+fun[exp] sha512_str(text: str): Digest64 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha512([bor]raw);
+};
+
+fun[exp] sha512_hex(text: str): str = {
+    return sha512_str(text).to_hex();
+};
+
+fun[exp] sha512_bytes_hex(data[bor]: vec[u8]): str = {
+    return sha512(data).to_hex();
+};
+
+// SHA-384 streaming hasher and one-shot routines.
+typ[exp] Sha384()(Hasher): rec = {
+    state: arr[int, 8],
+    buf: arr[u8, 128],
+    buf_len: int,
+    total_lo: int,
+    total_hi: int,
+};
+
+fun[exp] sha384_new(): Sha384 = {
+    return { state = sha384_iv(), buf = zero_buf128(), buf_len = 0, total_lo = 0, total_hi = 0 };
+};
+
+pro[exp] sha384_update_slice(h[mut, bor]: Sha384, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    var next_lo: int = .wrapping_add(h.total_lo, count);
+    if (.ult(next_lo, h.total_lo)) {
+        h.total_hi = .wrapping_add(h.total_hi, 1);
+    };
+    h.total_lo = next_lo;
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 128) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 128) {
+            var st_cur: arr[int, 8] = h.state;
+            h.state = sha512_compress_block(st_cur, [bor]h.buf);
+            h.buf_len = 0;
+        };
+    };
+    while (off + 128 <= end) {
+        h.state = sha512_compress_vec(h.state, data, off);
+        off = off + 128;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha384_update(h[mut, bor]: Sha384, data[bor]: vec[u8]): non = {
+    sha384_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha384_update_str(h[mut, bor]: Sha384, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha384_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha384_finalize(h[bor]: Sha384): Digest48 = {
+    var words: arr[int, 8] = sha512_finalize_words(h.state, h.buf, h.buf_len, h.total_lo, h.total_hi);
+    return words64_to_digest48(words);
+};
+
+pro[exp] sha384_reset(h[mut, bor]: Sha384): non = {
+    h.state = sha384_iv();
+    h.buf = zero_buf128();
+    h.buf_len = 0;
+    h.total_lo = 0;
+    h.total_hi = 0;
+    return;
+};
+
+fun[exp] sha384_clone(h[bor]: Sha384): Sha384 = {
+    return {
+        state = h.state,
+        buf = h.buf,
+        buf_len = h.buf_len,
+        total_lo = h.total_lo,
+        total_hi = h.total_hi,
+    };
+};
+
+fun[exp] (Sha384)output_size(): int = { return 48; };
+fun[exp] (Sha384)block_size(): int = { return 128; };
+fun[exp] (Sha384)finalize_vec(): vec[u8] = { return sha384_finalize([bor]self).to_vec(); };
+fun[exp] (Sha384)finalize_hex(): str = { return sha384_finalize([bor]self).to_hex(); };
+
+fun[exp] sha384(data[bor]: vec[u8]): Digest48 = {
+    return words64_to_digest48(sha512_oneshot_words(sha384_iv(), data));
+};
+
+fun[exp] sha384_str(text: str): Digest48 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha384([bor]raw);
+};
+
+fun[exp] sha384_hex(text: str): str = {
+    return sha384_str(text).to_hex();
+};
+
+fun[exp] sha384_bytes_hex(data[bor]: vec[u8]): str = {
+    return sha384(data).to_hex();
+};
+
+// SHA-512/256 streaming hasher and one-shot routines.
+typ[exp] Sha512_256()(Hasher): rec = {
+    state: arr[int, 8],
+    buf: arr[u8, 128],
+    buf_len: int,
+    total_lo: int,
+    total_hi: int,
+};
+
+fun[exp] sha512_256_new(): Sha512_256 = {
+    return { state = sha512_256_iv(), buf = zero_buf128(), buf_len = 0, total_lo = 0, total_hi = 0 };
+};
+
+pro[exp] sha512_256_update_slice(h[mut, bor]: Sha512_256, data[bor]: vec[u8], start: int, len: int): non = {
+    var dlen: int = .len(data);
+    if (len <= 0 or start >= dlen) { return; };
+    var[mut] off: int = start;
+    if (off < 0) { off = 0; };
+    var[mut] end: int = off + len;
+    if (end > dlen) { end = dlen; };
+    var count: int = end - off;
+    if (count <= 0) { return; };
+    var next_lo: int = .wrapping_add(h.total_lo, count);
+    if (.ult(next_lo, h.total_lo)) {
+        h.total_hi = .wrapping_add(h.total_hi, 1);
+    };
+    h.total_lo = next_lo;
+    if (h.buf_len > 0) {
+        while (off < end and h.buf_len < 128) {
+            h.buf[h.buf_len] = data[off];
+            h.buf_len = h.buf_len + 1;
+            off = off + 1;
+        };
+        if (h.buf_len == 128) {
+            var st_cur: arr[int, 8] = h.state;
+            h.state = sha512_compress_block(st_cur, [bor]h.buf);
+            h.buf_len = 0;
+        };
+    };
+    while (off + 128 <= end) {
+        h.state = sha512_compress_vec(h.state, data, off);
+        off = off + 128;
+    };
+    while (off < end) {
+        h.buf[h.buf_len] = data[off];
+        h.buf_len = h.buf_len + 1;
+        off = off + 1;
+    };
+    return;
+};
+
+pro[exp] sha512_256_update(h[mut, bor]: Sha512_256, data[bor]: vec[u8]): non = {
+    sha512_256_update_slice(h, data, 0, .len(data));
+    return;
+};
+
+pro[exp] sha512_256_update_str(h[mut, bor]: Sha512_256, text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    sha512_256_update_slice(h, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] sha512_256_finalize(h[bor]: Sha512_256): Digest32 = {
+    var words: arr[int, 8] = sha512_finalize_words(h.state, h.buf, h.buf_len, h.total_lo, h.total_hi);
+    return words64_to_digest32(words);
+};
+
+pro[exp] sha512_256_reset(h[mut, bor]: Sha512_256): non = {
+    h.state = sha512_256_iv();
+    h.buf = zero_buf128();
+    h.buf_len = 0;
+    h.total_lo = 0;
+    h.total_hi = 0;
+    return;
+};
+
+fun[exp] sha512_256_clone(h[bor]: Sha512_256): Sha512_256 = {
+    return {
+        state = h.state,
+        buf = h.buf,
+        buf_len = h.buf_len,
+        total_lo = h.total_lo,
+        total_hi = h.total_hi,
+    };
+};
+
+fun[exp] (Sha512_256)output_size(): int = { return 32; };
+fun[exp] (Sha512_256)block_size(): int = { return 128; };
+fun[exp] (Sha512_256)finalize_vec(): vec[u8] = { return sha512_256_finalize([bor]self).to_vec(); };
+fun[exp] (Sha512_256)finalize_hex(): str = { return sha512_256_finalize([bor]self).to_hex(); };
+
+fun[exp] sha512_256(data[bor]: vec[u8]): Digest32 = {
+    return words64_to_digest32(sha512_oneshot_words(sha512_256_iv(), data));
+};
+
+fun[exp] sha512_256_str(text: str): Digest32 = {
+    var raw: vec[u8] = .str_bytes(text);
+    return sha512_256([bor]raw);
+};
+
+fun[exp] sha512_256_hex(text: str): str = {
+    return sha512_256_str(text).to_hex();
+};
+
+fun[exp] sha512_256_bytes_hex(data[bor]: vec[u8]): str = {
+    return sha512_256(data).to_hex();
+};
