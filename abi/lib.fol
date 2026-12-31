@@ -1,0 +1,73 @@
+// What C sees of the library: digests of whole messages, and a hasher that
+// takes a message in parts.
+use hash: loc = {"../src"};
+
+// The algorithms, with the numbers that `hash_new` and `hash_bytes` take.
+fun algorithm(id: i32): hash::HashAlg / str = {
+    when(id) {
+        is(0) { return hash::HashAlg::Sha256; }
+        is(1) { return hash::HashAlg::Sha512; }
+        is(2) { return hash::HashAlg::Sha3_256; }
+        is(3) { return hash::HashAlg::Sha3_512; }
+        is(4) { return hash::HashAlg::Blake3; }
+        is(5) { return hash::HashAlg::Sha1; }
+        is(6) { return hash::HashAlg::Md5; }
+        * { report "unknown hash algorithm"; }
+    }
+};
+
+fun[exp] sha256(data[bor]: vec[u8]): hash::Digest32 = {
+    return hash::sha256([bor]data);
+};
+
+fun[exp] sha512(data[bor]: vec[u8]): hash::Digest64 = {
+    return hash::sha512([bor]data);
+};
+
+fun[exp] blake3(data[bor]: vec[u8]): hash::Digest32 = {
+    return hash::blake3([bor]data);
+};
+
+fun[exp] bytes(id: i32, data[bor]: vec[u8]): vec[u8] / str = {
+    var chosen: hash::HashAlg = algorithm(id) || report;
+    return hash::hash_bytes(chosen, [bor]data);
+};
+
+// Writes the digest into a buffer of the caller.
+fun[exp] bytes_into(id: i32, data[bor]: vec[u8]): vec[u8] / str = {
+    var chosen: hash::HashAlg = algorithm(id) || report;
+    return hash::hash_bytes(chosen, [bor]data);
+};
+
+fun[exp] hex(data[bor]: vec[u8]): str = {
+    return hash::hex_encode_bytes([bor]data);
+};
+
+// Compares in a time that does not depend on where the bytes differ.
+fun[exp] equal(left[bor]: vec[u8], right[bor]: vec[u8]): bol = {
+    return hash::ct_eq_bytes([bor]left, [bor]right);
+};
+
+fun[exp] new(id: i32): hash::AnyHasher / str = {
+    var chosen: hash::HashAlg = algorithm(id) || report;
+    return hash::any_hasher_new(chosen);
+};
+
+pro[exp] update(hasher[mut, bor]: hash::AnyHasher, data[bor]: vec[u8]): non = {
+    hash::any_hasher_update([mut, bor]hasher, [bor]data);
+    return;
+};
+
+// The digest of what the hasher took so far. It can take more afterwards.
+fun[exp] finish(hasher[bor]: hash::AnyHasher): vec[u8] = {
+    return hash::any_hasher_finalize([bor]hasher);
+};
+
+pro[exp] reset(hasher[mut, bor]: hash::AnyHasher): non = {
+    hash::any_hasher_reset([mut, bor]hasher);
+    return;
+};
+
+pro[exp] free(hasher: hash::AnyHasher): non = {
+    return;
+};

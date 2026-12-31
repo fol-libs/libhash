@@ -19,6 +19,19 @@ pro[] build(): non = {
         target = target,
         optimize = optimize,
     });
+    var c_library = graph.add_shared_lib({
+        name = "hash",
+        root = "abi/lib.fol",
+        fol_model = "memo",
+        target = target,
+        optimize = optimize,
+    });
+    c_library.set_abi_version({ major = 0, minor = 2 });
+    c_library.add_abi_handles({ Hasher = { type = "AnyHasher", destroy = "free" } });
+    c_library.export_abi_module({ prefix = "hash_" });
+    c_library.add_abi_export({
+        routine = "bytes_into", symbol = "hash_bytes_into", buffer_mode = "caller",
+    });
     var tests = graph.add_test({
         name = "libhash-test",
         root = "test/main.fol",
@@ -29,5 +42,6 @@ pro[] build(): non = {
     build.export_module({ name = "root", module = root });
     build.export_artifact({ name = "libhash", artifact = lib });
     graph.install(lib);
+    graph.install(c_library);
     return;
 };
