@@ -38,7 +38,7 @@ All root exports are accessed via `use hash: pkg = {"libhash"};` (`hash::<symbol
 
 | Bundled `std` Call | `libhash` Replacement | Improvement |
 |---|---|---|
-| `std::hash::sha256_hex(s)` | `hash::sha256_hex(s)` | Identical output; zero per-call constant allocation |
+| `std::hash::sha256_hex(s)` | `hash::sha256_hex(s)` | Identical output; no heap tail |
 | `std::hash::sha256_bytes_hex([bor]b)` | `hash::sha256_bytes_hex([bor]b)` | Inline 64B stack buffer; typed `Digest32` also available |
 | `std::hash::sha256_start/update/digest` | `hash::sha256_new/update/finalize` | In-place `[mut, bor]` updates with zero heap copies |
 | `std::hash::fnv1a(s)` | `hash::fnv1a_32_str(s)` | Exact 32-bit parity plus `fnv1a_64` and `vec[u8]` inputs |

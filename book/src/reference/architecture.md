@@ -13,7 +13,7 @@ In FOL `0.8.x`, `ali[exp]` creates a nominal type distinct from its underlying t
 
 ## Zero-Allocation Inline State, One-Shots & Digests
 
-Unlike `std::hash::Sha256` (which stores a heap `vec[u8]` tail and allocates a fresh `round_constants(): vec[int]` on every compression), `libhash` keeps hot-path state and digests on the stack:
+Unlike `std::hash::Sha256` (which stores a heap `vec[u8]` tail and copies it on every update), `libhash` keeps hot-path state and digests on the stack:
 
 - **Fixed-size stack digests:** `Digest16`, `Digest20`, `Digest28`, `Digest32`, `Digest48`, `Digest64` wrap `arr[u8, N]`.
 - **Inline block buffers:** Every cryptographic hasher embeds `arr[u8, 64]` (SHA-224/256, SHA-1, MD5, BLAKE3), `arr[u8, 128]` (SHA-384/512/512-224/512-256), or `arr[u8, 168]` (SHA-3, Keccak, SHAKE) directly inside its record.
