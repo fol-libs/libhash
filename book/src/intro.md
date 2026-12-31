@@ -1,6 +1,6 @@
 # Introduction
 
-`libhash` is a **Layer 0** pure-FOL (`fol 0.8.x`, `fol_model = "memo"`)
+`libhash` is a **Layer 0** pure-FOL (`fol 0.10.x`, `fol_model = "memo"`)
 library with zero external dependencies beyond FOL's bundled `std`. It provides
 bit-exact, streaming, allocation-conscious implementations of the cryptographic
 hashes, MACs, KDFs, XOFs, fast non-cryptographic hashes, and error-detecting

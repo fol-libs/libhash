@@ -6,7 +6,7 @@ All root exports are accessed via `use hash: pkg = {"libhash"};` (`hash::<symbol
 
 ### Core Types, Metadata & Errors (`src/types.fol`, `src/digest.fol`, `src/ct.fol`)
 
-- **Constants:** `VERSION` (`"0.1.0"`), `BLAKE3_CHUNK_LEN` (`1024`), `BLAKE3_MAX_CV_STACK` (`54`)
+- **Constants:** `VERSION` (`"0.2.0"`), `BLAKE3_CHUNK_LEN` (`1024`), `BLAKE3_MAX_CV_STACK` (`54`)
 - **Types:** `Digest16`, `Digest20`, `Digest28`, `Digest32`, `Digest48`, `Digest64`, `Hash128`, `HashAlg` (14 variants), `ChecksumAlg`, `HashError`, `Hasher` (`std pro`), `AnyHasher`
 - **Metadata & parsing:** `alg_output_size`, `alg_block_size`, `alg_hex_len`, `hkdf_max_len`, `alg_name`, `alg_from_name`, `hash_error_message`, `umul128`, `blake3_tree_max_depth`, `blake3_cv_stack_limit`
 - **Digest & `Hash128` helpers:** `(DigestN)to_hex`, `(DigestN)to_hex_upper`, `(DigestN)to_vec`, `(Hash128)to_hex`, `(Hash128)to_le_bytes`, `(Hash128)to_be_bytes`, `(Hash128)to_digest16`, `hash128_eq`, `digestN_zero`, `digestN_from_bytes`, `digestN_from_hex`, `write_digestN_hex`, `write_hex_bytes`, `hex_encode_bytes`, `hex_encode_bytes_upper`, `hex_decode_bytes`

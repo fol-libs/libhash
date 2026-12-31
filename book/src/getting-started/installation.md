@@ -9,7 +9,7 @@ build.add_dep({
     alias = "libhash",
     source = "git",
     target = "git+https://github.com/fol-libs/libhash.git",
-    version = "tag:v0.1.0",
+    version = "tag:v0.2.0",
 });
 ```
 
@@ -40,7 +40,7 @@ oslo make clean      # remove .fol build artifacts
 
 ## Nix Development Shell
 
-The repository includes `flake.nix` providing the matching `fol 0.8.x` toolchain:
+The repository includes `flake.nix` providing the matching `fol 0.10.x` toolchain:
 
 ```sh
 nix develop --command oslo make verify

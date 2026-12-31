@@ -1,6 +1,6 @@
 # libhash
 
-Pure-FOL (`fol 0.8.x`, `fol_model = "memo"`) cryptographic hashing, MAC, KDF,
+Pure-FOL (`fol 0.10.x`, `fol_model = "memo"`) cryptographic hashing, MAC, KDF,
 XOF, fast non-cryptographic hashing, and checksum library. Zero external
 dependencies beyond FOL's bundled `std`.
 
@@ -32,7 +32,7 @@ build.add_dep({
     alias = "libhash",
     source = "git",
     target = "git+https://github.com/fol-libs/libhash.git",
-    version = "tag:v0.1.0",
+    version = "tag:v0.2.0",
 });
 ```
 

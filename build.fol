@@ -2,7 +2,7 @@ pro[] build(): non = {
     var build = .build();
     build.meta({
         name = "libhash",
-        version = "0.1.0",
+        version = "0.2.0",
         kind = "lib",
         description = "Pure-FOL cryptographic and non-cryptographic hashing, MAC, KDF, and checksum library",
         license = "MIT",
