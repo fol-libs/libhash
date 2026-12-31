@@ -803,22 +803,15 @@ fun[exp] hash_hex(alg: HashAlg, text: str): str = {
 // 64 KiB buffered streaming file hashers.
 pro[exp] hash_file(alg: HashAlg, path: str): vec[u8] / HashError = {
     if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
-    var fh: int = std::fs::open_read(path);
-    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var fh: std::fs::File = std::fs::open_read(path) || on(e) { report HashError::IoError(e.message); };
     var[mut] h: AnyHasher = any_hasher_new(alg);
     while (true) {
-        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
-        if (.len(chunk) == 0) {
-            if (.os_error_kind() != 0) {
-                var why: str = std::os::error();
-                var _c: int = std::fs::close(fh);
-                report HashError::IoError(why);
-            };
-            break;
+        var chunk: vec[u8] = std::fs::read_chunk([bor]fh, FILE_CHUNK_SIZE) || on(e) {
+            report HashError::IoError(e.message);
         };
+        if (.len(chunk) == 0) { break; };
         any_hasher_update([mut, bor]h, [bor]chunk);
     };
-    var _c: int = std::fs::close(fh);
     return any_hasher_finalize([bor]h);
 };
 
@@ -829,63 +822,42 @@ pro[exp] hash_file_hex(alg: HashAlg, path: str): str / HashError = {
 
 pro[exp] sha256_file(path: str): Digest32 / HashError = {
     if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
-    var fh: int = std::fs::open_read(path);
-    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var fh: std::fs::File = std::fs::open_read(path) || on(e) { report HashError::IoError(e.message); };
     var[mut] h: Sha256 = sha256_new();
     while (true) {
-        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
-        if (.len(chunk) == 0) {
-            if (.os_error_kind() != 0) {
-                var why: str = std::os::error();
-                var _c: int = std::fs::close(fh);
-                report HashError::IoError(why);
-            };
-            break;
+        var chunk: vec[u8] = std::fs::read_chunk([bor]fh, FILE_CHUNK_SIZE) || on(e) {
+            report HashError::IoError(e.message);
         };
+        if (.len(chunk) == 0) { break; };
         sha256_update([mut, bor]h, [bor]chunk);
     };
-    var _c: int = std::fs::close(fh);
     return sha256_finalize([bor]h);
 };
 
 pro[exp] sha512_file(path: str): Digest64 / HashError = {
     if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
-    var fh: int = std::fs::open_read(path);
-    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var fh: std::fs::File = std::fs::open_read(path) || on(e) { report HashError::IoError(e.message); };
     var[mut] h: Sha512 = sha512_new();
     while (true) {
-        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
-        if (.len(chunk) == 0) {
-            if (.os_error_kind() != 0) {
-                var why: str = std::os::error();
-                var _c: int = std::fs::close(fh);
-                report HashError::IoError(why);
-            };
-            break;
+        var chunk: vec[u8] = std::fs::read_chunk([bor]fh, FILE_CHUNK_SIZE) || on(e) {
+            report HashError::IoError(e.message);
         };
+        if (.len(chunk) == 0) { break; };
         sha512_update([mut, bor]h, [bor]chunk);
     };
-    var _c: int = std::fs::close(fh);
     return sha512_finalize([bor]h);
 };
 
 pro[exp] blake3_file(path: str): Digest32 / HashError = {
     if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
-    var fh: int = std::fs::open_read(path);
-    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var fh: std::fs::File = std::fs::open_read(path) || on(e) { report HashError::IoError(e.message); };
     var[mut] h: Blake3 = blake3_new();
     while (true) {
-        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
-        if (.len(chunk) == 0) {
-            if (.os_error_kind() != 0) {
-                var why: str = std::os::error();
-                var _c: int = std::fs::close(fh);
-                report HashError::IoError(why);
-            };
-            break;
+        var chunk: vec[u8] = std::fs::read_chunk([bor]fh, FILE_CHUNK_SIZE) || on(e) {
+            report HashError::IoError(e.message);
         };
+        if (.len(chunk) == 0) { break; };
         blake3_update([mut, bor]h, [bor]chunk);
     };
-    var _c: int = std::fs::close(fh);
     return blake3_finalize([bor]h);
 };

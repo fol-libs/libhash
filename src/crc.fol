@@ -462,21 +462,14 @@ fun[exp] crc64_combine(alg: ChecksumAlg, crc1: int, crc2: int, len2: int): int /
 pro[exp] crc32_file_alg(alg: ChecksumAlg, path: str): int / HashError = {
     var[mut] c: Crc32 = crc32_new(alg) || report;
     if (.is_dir(path)) { report HashError::IoError("is a directory: " + path); };
-    var fh: int = std::fs::open_read(path);
-    if (fh < 0) { report HashError::IoError(std::os::error()); };
+    var fh: std::fs::File = std::fs::open_read(path) || on(e) { report HashError::IoError(e.message); };
     while (true) {
-        var chunk: vec[u8] = std::fs::read_chunk(fh, FILE_CHUNK_SIZE);
-        if (.len(chunk) == 0) {
-            if (.os_error_kind() != 0) {
-                var why: str = std::os::error();
-                var _cl: int = std::fs::close(fh);
-                report HashError::IoError(why);
-            };
-            break;
+        var chunk: vec[u8] = std::fs::read_chunk([bor]fh, FILE_CHUNK_SIZE) || on(e) {
+            report HashError::IoError(e.message);
         };
+        if (.len(chunk) == 0) { break; };
         crc32_update([mut, bor]c, [bor]chunk);
     };
-    var _cl: int = std::fs::close(fh);
     return crc32_finalize([bor]c);
 };
 
