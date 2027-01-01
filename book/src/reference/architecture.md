@@ -1,6 +1,6 @@
 # Architecture, Zero-Alloc Digests & Formal Proofs
 
-`libhash` is designed specifically for FOL `0.8.x` (`fol_model = "memo"`), keeping type identity nominal-clean across package boundaries, eliminating heap churn in hot compression loops, guarding every slice/XOF boundary against signed 64-bit overflow, and proving core invariants at compile time.
+`libhash` is designed specifically for FOL `0.11.1` or newer (`fol_model = "memo"`), keeping type identity nominal-clean across package boundaries, eliminating heap churn in hot compression loops, guarding every slice/XOF boundary against signed 64-bit overflow, and proving core invariants at compile time.
 
 ## Package Layout & Zero `ali[exp]` Policy
 

@@ -9,7 +9,7 @@ build.add_dep({
     alias = "libhash",
     source = "git",
     target = "git+https://github.com/fol-libs/libhash.git",
-    version = "tag:v0.2.0",
+    version = "tag:v0.2.1",
 });
 ```
 

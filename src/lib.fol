@@ -4,4 +4,4 @@ use std: pkg = {"std"};
 use[exp] bits: loc = {"bits"};
 use[exp] tables: loc = {"tables"};
 
-con[exp] VERSION: str = "0.2.0";
+con[exp] VERSION: str = "0.2.1";

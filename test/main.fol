@@ -12,7 +12,7 @@ pro[] expect_true(label: str, ok: bol): int = {
 
 pro[] main(): int = {
     var[mut] bad: int = 0;
-    bad = bad + expect_true("libhash version is non-empty", libhash::VERSION == "0.2.0");
+    bad = bad + expect_true("libhash version is non-empty", libhash::VERSION == "0.2.1");
     bad = bad + run_ct_and_errors_tests();
     bad = bad + run_sha2_tests();
     bad = bad + run_legacy_tests();

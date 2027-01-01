@@ -32,7 +32,7 @@ build.add_dep({
     alias = "libhash",
     source = "git",
     target = "git+https://github.com/fol-libs/libhash.git",
-    version = "tag:v0.2.0",
+    version = "tag:v0.2.1",
 });
 ```
 
@@ -75,6 +75,11 @@ pro[] example(): non / hash::HashError = {
     return;
 };
 ```
+
+## From C
+
+The release build also installs a shared library and the header `hash.h`. See
+[Using libhash from C](book/src/reference/c-library.md).
 
 ## Commands
 
