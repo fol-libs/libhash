@@ -40,7 +40,7 @@ oslo make clean      # remove .fol build artifacts
 
 ## Nix Development Shell
 
-The repository includes `flake.nix` providing the matching `fol 0.10.x` toolchain:
+The repository includes `flake.nix` providing the matching `fol 0.11.x` toolchain:
 
 ```sh
 nix develop --command oslo make verify

@@ -1,6 +1,6 @@
 # libhash
 
-Pure-FOL (`fol 0.10.x`, `fol_model = "memo"`) cryptographic hashing, MAC, KDF,
+Pure-FOL (`fol 0.11.x`, `fol_model = "memo"`) cryptographic hashing, MAC, KDF,
 XOF, fast non-cryptographic hashing, and checksum library. Zero external
 dependencies beyond FOL's bundled `std`.
 
