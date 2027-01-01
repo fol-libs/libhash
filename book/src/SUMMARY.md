@@ -23,3 +23,4 @@
 # Reference
 - [Architecture, Zero-Alloc Digests & Formal Proofs](reference/architecture.md)
 - [API Index & Ecosystem Migration](reference/api-and-migration.md)
+- [Using libhash from C](reference/c-library.md)
